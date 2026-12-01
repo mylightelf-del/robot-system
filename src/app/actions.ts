@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import type { CleanMode, CommandType, NotifyChannel, NotifyKind, ReportComments, ReportContent, Role, Severity } from "@/lib/domain/types";
 import { cookieOptions, createSession, getCurrentAuth, getCurrentUser, getOptionalUser, SESSION_COOKIE } from "@/lib/auth/session";
-import { AppError, errorMessage, ForbiddenError } from "@/lib/util/errors";
+import { AppError, errorMessage, ForbiddenError, ValidationError } from "@/lib/util/errors";
 import { describeCommandResult, issueCommand, type IssueCommandInput } from "@/lib/services/commands";
 import * as incidents from "@/lib/services/incidents";
 import * as tasks from "@/lib/services/tasks";
@@ -660,5 +660,47 @@ export async function addContactPresetsAction(contactIds: string[]): Promise<Act
     const r = await deliverySvc.addContactPresets(await getCurrentUser(), contactIds);
     revalidatePath("/delivery");
     return { message: `즐겨찾기 ${r.created}개 추가${r.skipped.length ? ` · 목적지 없는 ${r.skipped.length}명 제외(${r.skipped.slice(0, 3).join(", ")}${r.skipped.length > 3 ? " 등" : ""})` : ""}` };
+  });
+}
+
+// ---- 청소로봇 오류 후속조치(docs/26, 본사 관리자) ----
+export async function followupModeAction(mode: "off" | "shadow" | "draft" | "send"): Promise<ActionResult> {
+  return run(async () => {
+    const { setFollowupMode } = await import("@/lib/services/followup");
+    await setFollowupMode(await getCurrentUser(), mode);
+    return { message: `모드: ${({ off: "끔", shadow: "모의 실행", draft: "초안만", send: "자동 발송" } as const)[mode]}` };
+  });
+}
+export async function followupReplyAction(input: { issueId: string; status: string; cause: string; action: string; eta: string }): Promise<ActionResult> {
+  return run(async () => {
+    const { saveFollowupReply } = await import("@/lib/services/followup");
+    await saveFollowupReply(await getCurrentUser(), input);
+    return { message: `${input.issueId} 회신 저장 — 16시 정리에 반영됩니다.` };
+  });
+}
+export async function followupCloseAction(issueId: string, reason: string): Promise<ActionResult> {
+  return run(async () => {
+    const { closeFollowupIssue } = await import("@/lib/services/followup");
+    await closeFollowupIssue(await getCurrentUser(), issueId, reason);
+    return { message: `${issueId} 종결` };
+  });
+}
+/** 지금 모의 실행(메일·Teams 없음, 상태 저장 없음) — 결과는 실행 기록에서 확인. */
+export async function followupShadowRunAction(stage: "morning" | "midday" | "evening"): Promise<ActionResult> {
+  return run(async () => {
+    const user = await getCurrentUser();
+    if (user.role !== "HQ_ADMIN") throw new ForbiddenError("본사 관리자만 할 수 있습니다.");
+    const { runFollowupStage, kstToday } = await import("@/lib/services/followup");
+    const today = kstToday();
+    const r = await runFollowupStage(stage, { today, mode: "shadow", runId: `${today}-${stage}-try-${Date.now()}`, user });
+    if (!r.ok) throw new ValidationError(r.message);
+    return { message: r.message };
+  });
+}
+export async function followupSettingsAction(input: import("@/lib/services/followup").FollowupSettingsInput): Promise<ActionResult> {
+  return run(async () => {
+    const { saveFollowupSettings } = await import("@/lib/services/followup");
+    await saveFollowupSettings(await getCurrentUser(), input);
+    return { message: "설정 저장" };
   });
 }

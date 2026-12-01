@@ -877,3 +877,63 @@ export const deliveryContacts = pgTable(
   },
   (t) => [uniqueIndex("delivery_contacts_site_name_phone").on(t.siteId, t.name, t.phone), index("delivery_contacts_site_idx").on(t.siteId)],
 );
+
+/**
+ * 청소로봇 오류 후속조치(docs/26). 상태(state.json 과 같은 모양)와 설정(연락처 — 저장소에 두지 않음)은 한 행씩 jsonb 로 둔다.
+ * id: "state" | "config".
+ */
+export const followupStore = pgTable("followup_store", {
+  id: text().primaryKey(),
+  data: jsonb().notNull(),
+  updatedAt: isoTimestamp().notNull(),
+});
+
+/** 단계 실행 기록(07시 morning · 14시 midday · 16시 evening). id = `${date}-${stage}` 라 하루 한 번만 돈다(수동 재실행은 새 id). */
+export const followupRuns = pgTable(
+  "followup_runs",
+  {
+    id: text().primaryKey(),
+    date: text().notNull(),
+    stage: text().$type<"morning" | "midday" | "evening">().notNull(),
+    mode: text().notNull(),
+    ok: boolean().notNull(),
+    message: text().notNull(),
+    output: jsonb(),
+    createdAt: isoTimestamp().notNull(),
+  },
+  (t) => [index("followup_runs_date_idx").on(t.date)],
+);
+
+/** 로봇사 회신(화면 입력·구두 전달). 16시에 그날 것만 반영(같은 관리번호는 마지막 입력). */
+export const followupReplies = pgTable(
+  "followup_replies",
+  {
+    id: text().primaryKey(),
+    issueId: text().notNull(),
+    date: text().notNull(),
+    status: text(),
+    cause: text(),
+    action: text(),
+    eta: text(),
+    replyAt: text(),
+    source: text().notNull(),
+    userId: text().notNull(),
+    createdAt: isoTimestamp().notNull(),
+  },
+  (t) => [index("followup_replies_date_idx").on(t.date)],
+);
+
+/** 로봇사 회신 메일 원문(14·16시 확인 때 받은편지함에서 읽어 둠 — 화면에서 회신 입력할 때 옆에 보여 준다). */
+export const followupMessages = pgTable(
+  "followup_messages",
+  {
+    id: text().primaryKey(), // Message-ID
+    vendor: text().notNull(),
+    threadId: text(),
+    fromAddr: text().notNull(),
+    subject: text().notNull(),
+    at: isoTimestamp().notNull(),
+    text: text().notNull(),
+  },
+  (t) => [index("followup_messages_vendor_idx").on(t.vendor, t.at)],
+);

@@ -176,6 +176,13 @@
       "when": 1795737336179,
       "tag": "0024_map_vendor_version",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796091037953,
+      "tag": "0025_followup",
+      "breakpoints": true
     }
   ]
 }

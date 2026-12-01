@@ -12,6 +12,7 @@ const ITEMS: { href: string; label: string; staffOnly?: boolean; adminOnly?: boo
   { href: "/incidents", label: "장애·조치" },
   { href: "/reports", label: "실적·보고서" },
   { href: "/delivery", label: "배송", staffOnly: true },
+  { href: "/followup", label: "오류 후속조치", adminOnly: true },
   { href: "/admin", label: "관리 설정", adminOnly: true },
 ];
 

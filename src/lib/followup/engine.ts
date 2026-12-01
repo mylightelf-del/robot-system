@@ -25,6 +25,8 @@ export interface FollowupConfig {
   siteContacts: Record<string, SiteContact>;
   rows: RowSpec[];
   sign: string;
+  /** 인사말의 보내는 사람(예: 「○○사 ○○팀 홍길동」 — 「…입니다.」 앞). 이름은 저장소에 두지 않고 DB 설정에. */
+  senderIntro: string;
   subjectPrefix: string;
   siteSubject: string;
 }
@@ -181,7 +183,7 @@ export function morning(state: FollowupState, cfg: FollowupConfig, data: Collect
     const uniq = [...seen.values()].map(([r, n]) => [r, n] as [Row, Note]);
     const newCnt = uniq.filter(([, n]) => !n.recur).length;
     const body =
-      `${info.greet}, 안녕하세요. 포스코와이드 스마트FM 왕희입니다.\n\n` +
+      `${info.greet}, 안녕하세요. ${cfg.senderIntro}입니다.\n\n` +
       `${period} 운행 중 아래 ${uniq.length}건이 확인되어 원인과 조치 계획을 여쭙니다.\n\n` +
       lines.join("\n") +
       "\n\n건별로 ① 원인 ② 조치 내용 ③ 조치 완료(예정)일을 회신 부탁드립니다.\n" +
@@ -327,7 +329,7 @@ export function siteMail(report: Report, state: FollowupState, cfg: FollowupConf
       tail = "※ 처리 완료 건은 내일 운행에서 재발생이 없으면 종결됩니다.\n※ 회신 대기 건은 로봇사에 재문의 중이며, 결과가 나오면 다시 공유드리겠습니다.";
       subj = `${cfg.siteSubject} ${report.period} — ${site} 처리 결과`;
     }
-    const body = `${c.greet}, 안녕하세요. 포스코와이드 스마트FM 왕희입니다.\n\n${head}\n\n${lines.join("\n")}\n\n${tail}\n\n감사합니다.\n${cfg.sign}`;
+    const body = `${c.greet}, 안녕하세요. ${cfg.senderIntro}입니다.\n\n${head}\n\n${lines.join("\n")}\n\n${tail}\n\n감사합니다.\n${cfg.sign}`;
     out.push({ vendor: c.key, vendor_name: `${site} 현장 담당자`, to: c.to, subject: subj, body, site });
   }
   return out;

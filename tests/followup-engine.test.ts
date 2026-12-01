@@ -16,6 +16,7 @@ const cfg: FollowupConfig = {
     ["포항", "4F", "건식", "bib", { deviceName: "CG_2" }],
   ],
   sign: "서명",
+  senderIntro: "시험팀 담당자",
   subjectPrefix: "[시험] 장애 문의",
   siteSubject: "[시험] 운행 현황",
 };
@@ -102,7 +103,7 @@ describe("이슈·메일·카드 흐름", () => {
     expect(m.drafts[0].subject).toBe("[시험] 장애 문의 11/30 — PUDU");
     expect(m.drafts[0].body).toContain("[1201-01] 시험현장 로비 1F — 10:00 위치 인식에 실패");
     expect(m.markdown).toContain("(데이터 미확보)");
-    const c = morningCard(m.report, m.drafts, s, [{ vendor: "pudu", sent: true }, { vendor: "site_test", sent: false, url: "https://mail.example/d1" }], cfg) as { attachments: { content: { actions: { url: string }[] } }[] };
+    const c = morningCard(m.report, m.drafts, s, [{ vendor: "pudu", sent: true }, { vendor: "site_test", sent: false, url: "https://mail.example/d1" }], cfg) as unknown as { attachments: { content: { actions: { url: string }[] } }[] };
     expect(c.attachments[0].content.actions.map((a) => a.url)).toEqual(["https://mail.example/d1"]);
   });
 

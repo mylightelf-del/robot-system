@@ -2,7 +2,21 @@
 # 서버 키로 풀어 .env 에 합치고 web·worker 재시작. 값은 출력하지 않는다(키 이름만).
 cd /opt/robot-system
 [ -n "$SEALED_PAYLOAD" ] || { echo "PUBLIC: 봉인 값 없음"; exit 2; }
-echo "$SEALED_PAYLOAD" | base64 -d | openssl pkeyutl -decrypt -inkey .ops-seal.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 > /tmp/envfrag 2>/dev/null || { echo "PUBLIC: 풀기 실패"; rm -f /tmp/envfrag; exit 1; }
+# 봉인 풀기: 512바이트 이하면 RSA-OAEP 직접, 크면 앞 512바이트(RSA 로 봉인한 AES 키 32+IV 16) + AES-256-CBC 본문.
+unseal() {
+  t=$(mktemp -d); base64 -d > "$t/all" 2>/dev/null || { rm -rf "$t"; return 1; }
+  rsa() { openssl pkeyutl -decrypt -inkey .ops-seal.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$1" 2>/dev/null; }
+  if [ "$(stat -c%s "$t/all")" -le 512 ]; then rsa "$t/all"; rc=$?
+  else
+    head -c 512 "$t/all" > "$t/k"; tail -c +513 "$t/all" > "$t/d"
+    rsa "$t/k" > "$t/kv" && [ "$(stat -c%s "$t/kv")" -eq 48 ] || { rm -rf "$t"; return 1; }
+    K=$(head -c 32 "$t/kv" | od -An -tx1 | tr -d ' \n'); IV=$(tail -c 16 "$t/kv" | od -An -tx1 | tr -d ' \n')
+    openssl enc -d -aes-256-cbc -K "$K" -iv "$IV" -in "$t/d" 2>/dev/null; rc=$?
+  fi
+  rm -rf "$t"; return $rc
+}
+umask 077
+echo "$SEALED_PAYLOAD" | unseal > /tmp/envfrag || { echo "PUBLIC: 풀기 실패"; rm -f /tmp/envfrag; exit 1; }
 python3 - <<'PY'
 lines = open('.env', encoding='utf-8').read().splitlines()
 changed = []
