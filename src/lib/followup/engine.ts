@@ -1,0 +1,522 @@
+/**
+ * 청소로봇 오류 후속조치 — 상태·이슈·메일 본문·Teams 카드(robot_ops.py v3 의 morning/midday/evening/card 를 그대로 옮김, docs/26).
+ * 네트워크·DB 를 쓰지 않는 순수 함수만 둔다(시험 가능). 상태 모양은 state.json 과 같다(이관·대조 쉬움).
+ * 연락처(이름·메일)는 저장소에 두지 않는다 — 운영 DB 설정(FollowupConfig)에서 받는다.
+ */
+import { judgeBib, judgeCz, judgePudu, periodLabel, type BibAlarm, type BibTask, type CzMission, type Note, type WbIncident, type WbRobot, type WbRun } from "./rules";
+
+export type Source = "bib" | "cz" | "pudu";
+export interface VendorInfo {
+  name: string;
+  to: string[];
+  greet: string;
+  label: string;
+}
+export interface SiteContact {
+  key: string;
+  name: string;
+  to: string[];
+  greet: string;
+}
+/** (현장, 구역, 로봇, 소스, 식별자) — 구역이 빈칸이면 로봇명만 표시 */
+export type RowSpec = [string, string, string, Source, Record<string, string | number>];
+export interface FollowupConfig {
+  vendors: Record<Source, VendorInfo>;
+  siteContacts: Record<string, SiteContact>;
+  rows: RowSpec[];
+  sign: string;
+  /** 인사말의 보내는 사람(예: 「○○사 ○○팀 홍길동」 — 「…입니다.」 앞). 이름은 저장소에 두지 않고 DB 설정에. */
+  senderIntro: string;
+  subjectPrefix: string;
+  siteSubject: string;
+}
+
+export interface Issue {
+  id: string;
+  vendor: Source;
+  site: string;
+  zone: string;
+  robot: string;
+  key: string;
+  title: string;
+  detail: string;
+  first: string;
+  dates: string[];
+  count: number;
+  created: string;
+  status: string; // 문의 예정 | 회신 대기 | 회신 받음 | 원인확인중 | 조치예정 | 조치완료 | 종결
+  action: string;
+  eta: string;
+  reply_at: string;
+  sent_at: string;
+  recurred: string;
+  cause?: string;
+  done_on?: string;
+  closed_on?: string;
+}
+export interface Row {
+  site: string;
+  zone: string;
+  robot: string;
+  source: Source;
+  notes: Note[] | null;
+}
+export interface Report {
+  date: string;
+  start: string;
+  end: string;
+  period: string;
+  rows: Row[];
+  errors: Record<string, string>;
+}
+export interface Thread {
+  thread_id: string;
+  subject: string;
+  /** 서버 메일 연동: 마지막으로 보낸(또는 초안) 메시지의 Message-ID — 답장 머리(In-Reply-To)에 쓴다 */
+  message_id?: string;
+}
+export interface FollowupState {
+  seq: Record<string, number>;
+  issues: Issue[];
+  threads: Partial<Record<Source, Thread>>;
+  reports: Record<string, Report>;
+  site_mail?: Record<string, Record<string, boolean>>;
+}
+export interface Draft {
+  kind: "vendor" | "site";
+  vendor: string; // bib|cz|pudu|site_<key>
+  vendor_name: string;
+  to: string[];
+  subject: string;
+  body: string;
+  reply_thread_id: string | null;
+  issue_ids: string[];
+  new: number;
+  recur: number;
+  site?: string;
+}
+export interface Collected {
+  bib?: { tasks: BibTask[]; alarms: BibAlarm[] };
+  cz?: Record<string, CzMission[]>;
+  pudu?: { robots: WbRobot[]; runs: WbRun[]; incidents: WbIncident[] };
+  errors: Record<string, string>;
+}
+export type Reply = { status?: string; cause?: string; action?: string; eta?: string; reply_at?: string };
+
+export const where = (r: { zone?: string; robot: string }) => `${r.zone ?? ""} ${r.robot}`.trim();
+export function loadState(s: Partial<FollowupState> | null | undefined): FollowupState {
+  return { seq: s?.seq ?? {}, issues: s?.issues ?? [], threads: s?.threads ?? {}, reports: s?.reports ?? {}, site_mail: s?.site_mail ?? {} };
+}
+export function newId(state: FollowupState, today: string): string {
+  const k = today.slice(5, 7) + today.slice(8, 10);
+  state.seq[k] = (state.seq[k] ?? 0) + 1;
+  return `${k}-${String(state.seq[k]).padStart(2, "0")}`;
+}
+export const openIssues = (state: FollowupState, vendor?: string) => state.issues.filter((i) => i.status !== "종결" && (vendor === undefined || i.vendor === vendor));
+
+// ------------------------------------------------------------------ morning
+export function morning(state: FollowupState, cfg: FollowupConfig, data: Collected, today: string, start: string, end: string): { report: Report; drafts: Draft[]; markdown: string } {
+  const rows: Row[] = cfg.rows.map(([site, zone, robot, src, ident]) => {
+    let notes: Note[] | null = null;
+    if (!(src in data.errors)) {
+      if (src === "bib") notes = judgeBib(String(ident.deviceName), data.bib?.tasks ?? [], data.bib?.alarms ?? [], start, end);
+      else if (src === "cz") notes = judgeCz(String(ident.plate), data.cz?.[String(ident.deviceId)] ?? [], start, end);
+      else notes = judgePudu(String(ident.name), data.pudu ?? { robots: [], runs: [], incidents: [] }, start, end);
+    }
+    return { site, zone, robot, source: src, notes };
+  });
+
+  // 이슈 등록 / 재발생
+  const period = periodLabel(start, end);
+  for (const r of rows) {
+    for (const n of r.notes ?? []) {
+      if (n.kind !== "fault") continue;
+      const ex = openIssues(state, r.source).find((i) => i.key === n.key);
+      if (ex) {
+        if (!ex.dates.includes(period)) {
+          ex.dates.push(period);
+          ex.count += 1;
+          ex.recurred = period;
+        }
+        n.issue = ex.id;
+        n.recur = ex.created !== today;
+      } else {
+        const id = newId(state, today);
+        state.issues.push({ id, vendor: r.source, site: r.site, zone: r.zone, robot: r.robot, key: n.key!, title: n.title, detail: n.text, first: period, dates: [period], count: 1, created: today, status: "문의 예정", action: "", eta: "", reply_at: "", sent_at: "", recurred: "" });
+        n.issue = id;
+        n.recur = false;
+      }
+    }
+  }
+  // 전날 '조치완료' 건: 오늘 재발생 없으면 종결, 재발생하면 다시 문의
+  const hit = new Set(rows.flatMap((r) => (r.notes ?? []).map((n) => n.issue)));
+  for (const i of state.issues) {
+    if (i.status !== "조치완료") continue;
+    if (hit.has(i.id)) {
+      i.status = "문의 예정";
+      i.action = `(조치 후 재발생) ${i.action}`;
+    } else {
+      i.status = "종결";
+      i.closed_on = today;
+    }
+  }
+  // 미처리 건이 없는 업체는 다음 문의를 새 메일로
+  for (const v of Object.keys(state.threads) as Source[]) if (!openIssues(state, v).length) delete state.threads[v];
+
+  // 업체별 메일 본문
+  const drafts: Draft[] = [];
+  for (const [v, info] of Object.entries(cfg.vendors) as [Source, VendorInfo][]) {
+    const items: [Row, Note][] = rows.filter((r) => r.source === v).flatMap((r) => (r.notes ?? []).filter((n) => n.kind === "fault").map((n) => [r, n] as [Row, Note]));
+    if (!items.length) continue;
+    const th = state.threads[v];
+    const seen = new Map<string, [Row, Note, string[]]>();
+    for (const [r, n] of items) {
+      if (!seen.has(n.issue!)) seen.set(n.issue!, [r, n, []]);
+      seen.get(n.issue!)![2].push(n.text);
+    }
+    const lines: string[] = [];
+    for (const [iid, [r, n, texts]] of seen) {
+      const iss = state.issues.find((i) => i.id === iid)!;
+      const rec = n.recur ? ` (재발생, 누적 ${iss.count}일)` : "";
+      lines.push(`[${iid}]${rec} ${r.site} ${where(r)} — ${texts.join(" / ")}`);
+    }
+    const uniq = [...seen.values()].map(([r, n]) => [r, n] as [Row, Note]);
+    const newCnt = uniq.filter(([, n]) => !n.recur).length;
+    const body =
+      `${info.greet}, 안녕하세요. ${cfg.senderIntro}입니다.\n\n` +
+      `${period} 운행 중 아래 ${uniq.length}건이 확인되어 원인과 조치 계획을 여쭙니다.\n\n` +
+      lines.join("\n") +
+      "\n\n건별로 ① 원인 ② 조치 내용 ③ 조치 완료(예정)일을 회신 부탁드립니다.\n" +
+      "앞의 관리번호를 함께 적어 주시면 정리에 도움이 됩니다.\n\n감사합니다.\n" +
+      cfg.sign;
+    const reply = !!th?.thread_id;
+    const subject = reply ? th!.subject : `${cfg.subjectPrefix} ${end.slice(5, 7)}/${end.slice(8, 10)} — ${info.label}`;
+    drafts.push({ kind: "vendor", vendor: v, vendor_name: info.name, to: info.to, subject, reply_thread_id: reply ? th!.thread_id : null, body, issue_ids: uniq.map(([, n]) => n.issue!), new: newCnt, recur: uniq.length - newCnt });
+  }
+
+  const report: Report = { date: today, start, end, period, rows, errors: data.errors };
+  state.reports = { [today]: report }; // 당일 것만 보관
+  for (const d of siteMail(report, state, cfg, "morning")) drafts.push({ ...d, kind: "site", reply_thread_id: null, issue_ids: [], new: 0, recur: 0 });
+  return { report, drafts, markdown: renderMd(report) };
+}
+
+export function noteLine(r: Row): string {
+  if (r.notes === null) return "(데이터 미확보)";
+  if (!r.notes.length) return "정상 운행";
+  return r.notes.map((n) => (n.kind === "fault" ? `[${n.issue ?? ""}] ${n.text}` + (n.recur ? " ↻재발생" : "") : n.kind === "ops" ? `${n.text} (운영)` : n.text)).join("; ");
+}
+export function renderMd(report: Report): string {
+  const out = [`### ${report.period} 바닥청소로봇 운행 특이사항`, "", "| 현장 | 구역·로봇 | 특이사항 |", "|---|---|---|"];
+  let prev: string | null = null;
+  for (const r of report.rows) {
+    out.push(`| ${r.site !== prev ? r.site : ""} | ${where(r)} | ${noteLine(r)} |`);
+    prev = r.site;
+  }
+  if (Object.keys(report.errors).length) out.push("", "> 데이터 미확보: " + Object.entries(report.errors).map(([k, v]) => `${k} (${v.slice(0, 80)})`).join(", "));
+  return out.join("\n");
+}
+
+// ------------------------------------------------------------------ Teams 카드 조각
+type Block = Record<string, unknown>;
+export const tb = (text: string, kw: Record<string, unknown> = {}): Block => ({ type: "TextBlock", text, wrap: true, ...kw });
+type Cell = string | (string | [string, string | null])[];
+export function noteLines(r: Row): [string, string | null][] {
+  if (r.notes === null) return [["(데이터 미확보)", "Warning"]];
+  if (!r.notes.length) return [["정상 운행", null]];
+  return r.notes.map((n) =>
+    n.kind === "fault" ? [`[${n.issue ?? ""}] ${n.text}` + (n.recur ? " ↻재발생" : ""), "Attention"] : n.kind === "fault-linked" ? [n.text, "Attention"] : n.kind === "ops" ? [`${n.text} (운영)`, "Warning"] : [n.text, "Warning"],
+  );
+}
+export function rowCells(cells: Cell[], widths: string[], header = false, colors?: (string | null)[]): Block {
+  const cols = cells.map((c, i) => {
+    const lines = Array.isArray(c) ? c : [c];
+    const items = (lines.length ? lines : [""]).map((ln) => {
+      const [txt, col] = Array.isArray(ln) ? ln : [ln, colors ? colors[i] : null];
+      const b = tb(txt, { size: "Small", weight: header ? "Bolder" : "Default" });
+      if (col) b.color = col;
+      return b;
+    });
+    return { type: "Column", width: widths[i], items };
+  });
+  const cs: Block = { type: "ColumnSet", columns: cols, spacing: "Small", separator: true };
+  if (header) cs.style = "emphasis";
+  return cs;
+}
+export function card(body: Block[], actions?: Block[]) {
+  const c: Block = { $schema: "http://adaptivecards.io/schemas/adaptive-card.json", type: "AdaptiveCard", version: "1.4", msteams: { width: "Full" }, body };
+  if (actions?.length) c.actions = actions;
+  return { type: "message", attachments: [{ contentType: "application/vnd.microsoft.card.adaptive", contentUrl: null, content: c }] };
+}
+export const issueAction = (i: Issue) =>
+  `[${i.id}] ${i.status}` + (i.cause ? ` — 원인: ${i.cause}` : "") + (i.action ? ` / 조치: ${i.action}` : "") + (i.eta ? ` (완료 ${i.eta})` : "");
+export function resultLines(i: Issue, indent = "    "): string[] {
+  const st = ({ "문의 예정": "로봇사 문의 중", "회신 대기": "로봇사 회신 대기", "회신 받음": "회신 받음(내용 확인 중)", 조치완료: "처리 완료", 조치예정: "조치 예정", 원인확인중: "원인 확인 중" } as Record<string, string>)[i.status] ?? i.status;
+  const res = st + (i.eta ? ` (${i.status === "조치완료" ? "완료" : "완료 예정"} ${i.eta})` : "");
+  const out = i.cause ? [`${indent}└ 원인 : ${i.cause}`] : [];
+  if (i.action) out.push(`${indent}└ 조치 : ${i.action}`);
+  out.push(`${indent}└ 결과 : ${res}`);
+  return out;
+}
+export function tally(issues: Issue[]): string {
+  const c = { 조치완료: 0, 조치예정: 0, 대기: 0 };
+  for (const i of issues) c[i.status === "조치완료" ? "조치완료" : ["조치예정", "원인확인중", "회신 받음"].includes(i.status) ? "조치예정" : "대기"] += 1;
+  return `처리 완료 ${c.조치완료}건 · 조치 예정 ${c.조치예정}건 · 회신 대기 ${c.대기}건`;
+}
+function rowActions(r: Row, state: FollowupState): string[] {
+  const acts: string[] = [];
+  for (const n of r.notes ?? []) {
+    const iss = n.issue ? state.issues.find((i) => i.id === n.issue) : undefined;
+    if (iss) acts.push(issueAction(iss));
+  }
+  return [...new Set(acts)];
+}
+export function reportTable(report: Report, state?: FollowupState, withAction = false): Block[] {
+  const W = ["2", "2", "5", ...(withAction ? ["4"] : [])];
+  const body = [rowCells(["현장", "구역·로봇", "특이사항", ...(withAction ? ["조치사항"] : [])], W, true)];
+  let prev: string | null = null;
+  for (const r of report.rows) {
+    const cells: Cell[] = [r.site !== prev ? r.site : "", where(r), noteLines(r)];
+    const colors: (string | null)[] = [null, null, null];
+    if (withAction) {
+      const acts = rowActions(r, state!);
+      const good = acts.length > 0 && acts.every((x) => x.includes("조치완료"));
+      cells.push(acts.map((x) => [x, good ? "Good" : null] as [string, string | null]));
+      colors.push(null);
+    }
+    body.push(rowCells(cells, W, false, colors));
+    prev = r.site;
+  }
+  return body;
+}
+
+// ------------------------------------------------------------------ 현장 담당자 메일
+export function siteMail(report: Report, state: FollowupState, cfg: FollowupConfig, when: "morning" | "evening"): Omit<Draft, "kind" | "reply_thread_id" | "issue_ids" | "new" | "recur">[] {
+  const out: Omit<Draft, "kind" | "reply_thread_id" | "issue_ids" | "new" | "recur">[] = [];
+  for (const [site, c] of Object.entries(cfg.siteContacts)) {
+    const rows = report.rows.filter((r) => r.site === site);
+    if (!rows.length) continue;
+    const hasIssue = rows.some((r) => r.notes && r.notes.length);
+    const siteIssues = state.issues.filter((i) => i.site === site && i.status !== "종결");
+    if (when === "morning" && !hasIssue) continue;
+    if (when === "evening" && !siteIssues.length && !rows.some((r) => (r.notes ?? []).some((n) => n.issue))) continue;
+    const lines: string[] = [];
+    for (const r of rows) {
+      lines.push(`· ${where(r)} : ` + noteLines(r).map(([t]) => t).join(" / "));
+      if (when === "evening") {
+        for (const iid of [...new Set((r.notes ?? []).map((n) => n.issue).filter((x): x is string => !!x))]) {
+          const iss = state.issues.find((i) => i.id === iid);
+          if (iss) lines.push(...resultLines(iss));
+        }
+      }
+    }
+    let head: string, tail: string, subj: string;
+    if (when === "morning") {
+      head = `${report.period} ${site} 청소로봇 운행 결과를 알려드립니다.`;
+      tail = "※ [관리번호]가 붙은 건은 로봇 고장으로 판단되어 로봇사에 원인·조치를 문의했습니다.\n※ (운영) 표시는 비상정지·물/배터리 부족 등 현장 운영 사유입니다. 현장에서 한 번 확인 부탁드립니다.\n※ 조치 결과는 오후 4시에 다시 공유드리겠습니다.";
+      subj = `${cfg.siteSubject} ${report.period} — ${site} 특이사항`;
+    } else {
+      const shown = new Set(rows.flatMap((r) => (r.notes ?? []).map((n) => n.issue).filter((x): x is string => !!x)));
+      const extra = siteIssues.filter((i) => !shown.has(i.id));
+      if (extra.length) {
+        lines.push("· 이전 미처리 건");
+        for (const i of extra) {
+          lines.push(`  [${i.id}] ${where(i)} — ${i.title}`);
+          lines.push(...resultLines(i));
+        }
+      }
+      const alli = state.issues.filter((i) => shown.has(i.id) || extra.includes(i));
+      head = `${report.period} ${site} 청소로봇 특이사항에 대한 로봇사 처리 결과를 알려드립니다.\n(${tally(alli)})`;
+      tail = "※ 처리 완료 건은 내일 운행에서 재발생이 없으면 종결됩니다.\n※ 회신 대기 건은 로봇사에 재문의 중이며, 결과가 나오면 다시 공유드리겠습니다.";
+      subj = `${cfg.siteSubject} ${report.period} — ${site} 처리 결과`;
+    }
+    const body = `${c.greet}, 안녕하세요. ${cfg.senderIntro}입니다.\n\n${head}\n\n${lines.join("\n")}\n\n${tail}\n\n감사합니다.\n${cfg.sign}`;
+    out.push({ vendor: c.key, vendor_name: `${site} 현장 담당자`, to: c.to, subject: subj, body, site });
+  }
+  return out;
+}
+
+/** 메일 처리 표시(서버 연동): 자동 발송이면 "발송 완료", 초안이면 버튼 링크. */
+export interface MailOutcome {
+  vendor: string;
+  sent: boolean;
+  url?: string | null;
+  error?: string | null;
+}
+function mailLine(d: Pick<Draft, "vendor" | "vendor_name">, outcomes: MailOutcome[], actions: Block[], label: string): [string, string | undefined] {
+  const o = outcomes.find((x) => x.vendor === d.vendor);
+  if (o?.sent) return ["발송 완료 ✅", "Good"];
+  if (o?.url) {
+    actions.push({ type: "Action.OpenUrl", title: `${label} 열기`, url: o.url });
+    return ["초안 준비됨 (버튼으로 열어 '보내기')", undefined];
+  }
+  return [o?.error ? `⚠ 메일 처리 실패 — ${o.error}` : "⚠ 초안 링크 없음 (Gmail 임시보관함에서 확인)", "Warning"];
+}
+
+export function morningCard(report: Report, drafts: Draft[], state: FollowupState, outcomes: MailOutcome[], cfg: FollowupConfig) {
+  const body: Block[] = [
+    tb(`🤖 ${report.period} 바닥청소로봇 운행 특이사항`, { size: "Large", weight: "Bolder" }),
+    tb("빨간색 = 로봇 고장(로봇사 문의 대상, [관리번호]) · 주황색 = 운영 사유(문의 대상 아님)", { size: "Small", isSubtle: true }),
+    ...reportTable(report),
+  ];
+  if (Object.keys(report.errors).length) body.push(tb("⚠ 데이터 미확보: " + Object.keys(report.errors).join(", "), { color: "Warning", size: "Small" }));
+  const actions: Block[] = [];
+  const vd = drafts.filter((d) => d.kind === "vendor");
+  const sd = drafts.filter((d) => d.kind === "site");
+  body.push(tb(vd.length ? "📨 로봇사 문의" : "📨 로봇사 문의 대상 없음", { weight: "Bolder", spacing: "Large" }));
+  for (const d of vd) {
+    const [st, color] = mailLine(d, outcomes, actions, `${d.vendor_name} 초안`);
+    body.push(tb(`• ${d.vendor_name}: ${d.issue_ids.length}건 (신규 ${d.new} · 재발생 ${d.recur})` + (d.reply_thread_id ? " — 기존 메일에 답장" : "") + ` — ${st}`, { size: "Small", ...(color ? { color } : {}) }));
+  }
+  if (sd.length) {
+    body.push(tb("🏢 현장 담당자 공유 — 자기 현장 운행 결과", { weight: "Bolder", spacing: "Large" }));
+    for (const d of sd) {
+      const [st, color] = mailLine(d, outcomes, actions, `${d.site} 담당자 초안`);
+      body.push(tb(`• ${d.site} ${whoOf(cfg, d)} — ${st}`, { size: "Small", ...(color ? { color } : {}) }));
+    }
+  }
+  const asked = new Set(vd.flatMap((d) => d.issue_ids));
+  const oi = openIssues(state).filter((i) => i.status !== "문의 예정" || !asked.has(i.id));
+  if (oi.length) body.push(tb(`미처리 이슈 ${oi.length}건: ` + oi.slice(0, 8).map((i) => `[${i.id}] ${i.robot} ${i.title}`).join(", "), { size: "Small", isSubtle: true }));
+  return card(body, actions);
+}
+const whoOf = (cfg: FollowupConfig, d: Pick<Draft, "vendor" | "vendor_name">) => Object.values(cfg.siteContacts).find((c) => c.key === d.vendor)?.greet.replace("님", "") || d.vendor_name;
+
+// ------------------------------------------------------------------ midday (14:00)
+export interface VendorMailStatus {
+  sent: boolean;
+  replied: boolean;
+  thread_id?: string;
+  subject?: string;
+  message_id?: string;
+}
+export function midday(state: FollowupState, cfg: FollowupConfig, mail: Record<string, VendorMailStatus | { sent: boolean }>, today: string) {
+  const reminders: { vendor: Source; vendor_name: string; to: string[]; thread_id?: string; subject: string; issue_ids: string[]; body: string }[] = [];
+  const unsent: Source[] = [];
+  for (const [v, m0] of Object.entries(mail)) {
+    if (!(v in cfg.vendors)) continue;
+    const m = m0 as VendorMailStatus;
+    const iss = openIssues(state, v);
+    if (!iss.length) continue;
+    if (m.thread_id) state.threads[v as Source] = { thread_id: m.thread_id, subject: m.subject ?? "", message_id: m.message_id };
+    if (!m.sent) {
+      unsent.push(v as Source);
+      continue;
+    }
+    for (const i of iss) {
+      if (i.status === "문의 예정") {
+        i.status = "회신 대기";
+        i.sent_at = i.sent_at || today;
+      }
+    }
+    if (m.replied) {
+      for (const i of iss) if (i.status === "회신 대기") i.status = "회신 받음";
+      continue;
+    }
+    const waiting = iss.filter((i) => i.status === "회신 대기");
+    if (!waiting.length) continue;
+    const info = cfg.vendors[v as Source];
+    const lines = waiting.map((i) => `[${i.id}] ${i.site} ${where(i)} — ${i.title}`).join("\n");
+    reminders.push({ vendor: v as Source, vendor_name: info.name, to: info.to, thread_id: m.thread_id, subject: m.subject ?? "", issue_ids: waiting.map((i) => i.id), body: `${info.greet}, 오전에 문의드린 아래 건의 회신이 아직 없어 다시 여쭙니다.\n\n${lines}\n\n오늘 오후 4시 내부 보고 전에 원인·조치 계획을 회신 부탁드립니다.\n\n감사합니다.\n${cfg.sign}` });
+  }
+  const sites: { key: string; site: string; who: string; sent: boolean }[] = [];
+  for (const [site, c] of Object.entries(cfg.siteContacts)) {
+    const m = mail[c.key];
+    if (m) sites.push({ key: c.key, site, who: c.greet.replace("님", ""), sent: !!m.sent });
+  }
+  state.site_mail = { ...(state.site_mail ?? {}), [today]: Object.fromEntries(sites.map((x) => [x.key, x.sent])) };
+  return { reminders, unsent, sites, vendors: Object.entries(mail).filter(([v]) => v in cfg.vendors).map(([v, m]) => ({ vendor: v, sent: !!m.sent, replied: !!(m as VendorMailStatus).replied })) };
+}
+
+export function parseFirst(period: string, today: string): string | null {
+  const m = /^(\d{2})\/(\d{2})/.exec(period);
+  if (!m) return null;
+  const y = Number(today.slice(0, 4));
+  const d = `${y}-${m[1]}-${m[2]}`;
+  return d <= today ? d : `${y - 1}-${m[1]}-${m[2]}`;
+}
+const daysBetween = (a: string, b: string) => Math.round((new Date(`${b}T00:00:00Z`).getTime() - new Date(`${a}T00:00:00Z`).getTime()) / 86400_000);
+
+export function middayCard(state: FollowupState, cfg: FollowupConfig, today: string, mid: ReturnType<typeof midday>, outcomes: MailOutcome[]) {
+  const rep = state.reports[today];
+  const body: Block[] = [tb(`⏰ 14:00 중간 경과${rep ? ` (${rep.period} 운행분)` : ""}`, { size: "Large", weight: "Bolder" })];
+  const actions: Block[] = [];
+  const oi = openIssues(state).sort((a, b) => a.id.localeCompare(b.id));
+  body.push(tb(oi.length ? `🔧 로봇사 문의 건 — ${tally(oi)}` : "🔧 로봇사 문의 건 — 미처리 이슈 없음 ✅", { weight: "Bolder", spacing: "Medium", ...(oi.length ? {} : { color: "Good" }) }));
+  if (oi.length) {
+    const W = ["2", "5", "4", "2"];
+    body.push(rowCells(["관리번호", "로봇·내용", "현재 상태", "경과"], W, true));
+    for (const i of oi) {
+      const first = parseFirst(i.first, today);
+      const days = first ? daysBetween(first, today) : 0;
+      let st = ({ "문의 예정": "메일 미발송", "회신 대기": mid.reminders.some((r) => r.issue_ids.includes(i.id)) ? "회신 대기(재문의)" : "회신 대기", "회신 받음": "회신 받음 — 16시 정리" } as Record<string, string>)[i.status] ?? i.status;
+      st += (i.action ? ` — ${i.action}` : "") + (i.eta ? ` (${i.eta})` : "");
+      const bad = i.status === "문의 예정" || i.status === "회신 대기";
+      body.push(rowCells([i.id, `${i.site} ${where(i)} — ${i.title}`, st, `${days}일째`], W, false, [null, null, bad ? "Attention" : i.status === "조치완료" ? "Good" : null, days >= 3 ? "Attention" : null]));
+    }
+  }
+  for (const r of mid.reminders) {
+    const [st, color] = mailLine({ vendor: r.vendor, vendor_name: r.vendor_name }, outcomes, actions, `${r.vendor_name} 재문의`);
+    body.push(tb(`• ${r.vendor_name}: 미회신 ${r.issue_ids.length}건 — 재문의 ${st}`, { size: "Small", color: color ?? "Attention" }));
+  }
+  for (const v of mid.unsent) body.push(tb(`• ${cfg.vendors[v].name}: 오전 문의 메일 미발송 (Gmail 임시보관함 확인)`, { color: "Warning", size: "Small" }));
+  if (mid.sites.length) {
+    body.push(tb("🏢 현장 담당자 공유 (07시 운행 결과 메일)", { weight: "Bolder", spacing: "Large" }));
+    for (const x of mid.sites) body.push(tb(`• ${x.site} ${x.who} — ` + (x.sent ? "발송 완료 ✅" : "미발송 (Gmail 임시보관함 확인)"), { size: "Small", color: x.sent ? "Good" : "Warning" }));
+  }
+  body.push(tb("※ 로봇사 회신 내용과 조치 결과는 16시에 정리해 다시 게시합니다.", { size: "Small", isSubtle: true, spacing: "Medium" }));
+  return card(body, actions);
+}
+
+// ------------------------------------------------------------------ evening (16:00)
+/** replies: 화면에서 입력한 오늘 회신(관리번호별). 회신이 없는 이슈는 넣지 않는다 → 「회신 대기」. */
+export function evening(state: FollowupState, cfg: FollowupConfig, replies: Record<string, Reply>, today: string, fallbackReport?: Report) {
+  for (const [iid, x] of Object.entries(replies)) {
+    const i = state.issues.find((y) => y.id === iid);
+    if (!i) continue;
+    i.status = x.status || i.status;
+    if (x.cause) i.cause = x.cause;
+    if (x.action) i.action = x.action;
+    if (i.status === "조치완료") i.done_on = today;
+    if (x.eta) i.eta = x.eta;
+    if (x.reply_at) i.reply_at = x.reply_at;
+  }
+  const report = state.reports[today] ?? fallbackReport;
+  if (!report) return null;
+  const body: Block[] = [tb(`🛠 ${report.period} 바닥청소로봇 조치사항 (16:00 취합)`, { size: "Large", weight: "Bolder" }), ...reportTable(report, state, true)];
+  const done = state.issues.filter((i) => i.id in replies);
+  body.push(tb(done.length ? `✅ 오늘 처리 결과 — ${tally(done)}` : "✅ 오늘 처리 결과 — 로봇사 회신 없음", { weight: "Bolder", spacing: "Large", color: done.length ? "Good" : "Default" }));
+  if (done.length) {
+    const W = ["2", "3", "3", "4", "2"];
+    body.push(rowCells(["관리번호", "로봇·내용", "원인", "조치", "결과"], W, true));
+    for (const i of [...done].sort((a, b) => a.id.localeCompare(b.id))) {
+      const ok = i.status === "조치완료";
+      body.push(rowCells([i.id, `${i.site} ${where(i)} — ${i.title}`, i.cause || "-", i.action || "-", i.status + (i.eta ? ` (${i.eta})` : "")], W, false, [null, null, null, null, ok ? "Good" : null]));
+    }
+  }
+  const oi = openIssues(state).filter((i) => i.status !== "조치완료").sort((a, b) => a.id.localeCompare(b.id));
+  if (oi.length) {
+    body.push(tb(`⚠ 미처리 이슈 ${oi.length}건`, { weight: "Bolder", color: "Attention", spacing: "Large" }));
+    const W = ["2", "4", "4", "2"];
+    body.push(rowCells(["관리번호", "로봇·내용", "상태·조치", "경과"], W, true));
+    for (const i of oi) {
+      const first = parseFirst(i.first, today);
+      const days = first ? daysBetween(first, today) : 0;
+      const noReply = i.status === "회신 대기" || i.status === "문의 예정";
+      body.push(rowCells([i.id, `${i.site} ${where(i)} — ${i.title}` + (i.count > 1 ? ` (재발생 ${i.count}일)` : ""), i.status + (i.action ? ` — ${i.action}` : "") + (i.eta ? ` (완료예정 ${i.eta})` : ""), `${days}일째`], W, false, [null, null, noReply ? "Attention" : null, days >= 3 ? "Attention" : null]));
+    }
+  } else body.push(tb("미처리 이슈 없음 ✅", { color: "Good", spacing: "Large" }));
+  const sdrafts: Draft[] = siteMail(report, state, cfg, "evening").map((d) => ({ ...d, kind: "site", reply_thread_id: null, issue_ids: [], new: 0, recur: 0 }));
+  return { report, body, sdrafts, done: done.map((i) => i.id) };
+}
+export function eveningCard(body: Block[], sdrafts: Draft[], outcomes: MailOutcome[], cfg: FollowupConfig) {
+  const actions: Block[] = [];
+  const b = [...body];
+  if (sdrafts.length) {
+    b.push(tb("🏢 현장 담당자 처리 결과 공유", { weight: "Bolder", spacing: "Large" }));
+    for (const d of sdrafts) {
+      const [st, color] = mailLine(d, outcomes, actions, `${d.site} 담당자 초안`);
+      b.push(tb(`• ${d.site} ${whoOf(cfg, d)} — ${st}`, { size: "Small", ...(color ? { color } : {}) }));
+    }
+  }
+  return card(b, actions);
+}
