@@ -20,6 +20,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // 선택 실행용 Playwright 스크립트(CommonJS)
     "scripts/**",
+    // 앱(Expo)은 자체 검사(`cd mobile && npx expo lint`)를 쓴다
+    "mobile/**",
   ]),
 ]);
 
