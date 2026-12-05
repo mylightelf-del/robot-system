@@ -1,12 +1,26 @@
 # 프로젝트 관리 — 세부 업무 목록(WBS)
 
 기준일: 2026-12-03
-Wide Bot 작업을 **두 프로젝트**로 나누고, 각 프로젝트를 **영역(에픽) → 작업** 2단계로 쪼개 관리한다.
+Wide Bot 작업을 **두 프로젝트 → 하위 프로젝트 11개 → 영역(에픽) 16개 → 작업**으로 쪼개 관리한다.
 
 | 프로젝트 | 문서 | 작업 ID | 범위 |
 |---|---|---|---|
 | P1. 로봇 통합관제시스템 개발 | [`P1-통합관제시스템.md`](P1-통합관제시스템.md) | `W1-1` … | 웹·서버·워커·제조사 연동·알림·보고서·운영 인프라 |
 | P2. 안드로이드 앱 설계·개발 | [`P2-안드로이드앱.md`](P2-안드로이드앱.md) | `A1-1` … | `mobile/`(Expo) 앱, 앱 전용 서버 API(`/api/app`), Play 스토어 배포 |
+
+| 하위 프로젝트(마일스톤) | 영역 |
+|---|---|
+| [P1-1 운영 기반·인프라](https://github.com/mylightelf-del/robot-system/milestone/1) | W1·W4·W10 |
+| [P1-2 제조사 연동](https://github.com/mylightelf-del/robot-system/milestone/3) | W2·W3 |
+| [P1-3 점검(PM) 관리](https://github.com/mylightelf-del/robot-system/milestone/4) | W5 |
+| [P1-4 알림·보고서](https://github.com/mylightelf-del/robot-system/milestone/5) | W6·W7 |
+| [P1-5 배송로봇](https://github.com/mylightelf-del/robot-system/milestone/6) | W8 |
+| [P1-6 오류 후속조치 자동화](https://github.com/mylightelf-del/robot-system/milestone/7) | W9 |
+| [P2-1 설계·앱 서버 API](https://github.com/mylightelf-del/robot-system/milestone/2) | A1·A2 |
+| [P2-2 앱 1단계 뼈대](https://github.com/mylightelf-del/robot-system/milestone/8) | A3 |
+| [P2-3 앱 2단계 조작·편의](https://github.com/mylightelf-del/robot-system/milestone/9) | A4 |
+| [P2-4 Play 스토어 배포](https://github.com/mylightelf-del/robot-system/milestone/10) | A5 |
+| [P2-5 확대(고객사·iOS)](https://github.com/mylightelf-del/robot-system/milestone/11) | A6 |
 
 두 프로젝트가 서로 기대는 작업은 각 표의 **선행** 칸에 상대 프로젝트 ID 로 적는다(예: 앱의 점검 화면 `A4-5` ← 서버의 점검 목록 `W5-4`).
 
@@ -16,14 +30,14 @@ Wide Bot 작업을 **두 프로젝트**로 나누고, 각 프로젝트를 **영�
 
 | 구분 | 값 |
 |---|---|
-| 마일스톤 | [P1. 로봇 통합관제시스템 개발](https://github.com/mylightelf-del/robot-system/milestone/1) · [P2. 안드로이드 앱 설계·개발](https://github.com/mylightelf-del/robot-system/milestone/2) |
+| 마일스톤 | 하위 프로젝트 11개(위 표). 이슈 하나는 마일스톤 하나에만 속한다 |
 | 프로젝트 라벨 | `P1 관제시스템` · `P2 안드로이드앱` |
 | 영역 라벨 | `W1 운영인프라` … `W10 문서`, `A1 설계·준비` … `A6 확대` |
 | 상태 | 할 일 = 열림(상태 라벨 없음) · 완료 = 닫힘 · `상태: 진행` · `상태: 대기` · `상태: 보류` · `상태: 확인 필요` |
 | 담당 라벨 | `담당: Claude` · `담당: 사용자` · `담당: 외부` (여럿 가능) |
 
 **현재 상태는 이슈가 기준이다.** 아래 문서 표의 상태 칸은 등록 시점(2026-12-03) 기록이며, 영역·작업 구조와 근거를 보는 용도로 쓴다.
-완료된 작업도 이슈로 만들어 닫아 두었으므로 마일스톤 진행률이 실제 진행률이다.
+완료된 작업도 이슈로 만들어 닫아 두었으므로 마일스톤 진행률이 하위 프로젝트의 실제 진행률이다. 프로젝트(P1·P2) 전체는 `P1 관제시스템`·`P2 안드로이드앱` 라벨로 모아 본다.
 
 ## 1. 작업 표 읽는 법
 
@@ -49,7 +63,7 @@ Wide Bot 작업을 **두 프로젝트**로 나누고, 각 프로젝트를 **영�
 
 ## 3. 운영 규칙
 
-1. **새 일이 생기면** 해당 영역의 다음 번호로 이슈를 만들고(제목 `[ID] 이름`, 마일스톤·프로젝트·영역 라벨), 문서 표에도 한 줄 추가한다. 영역에 안 맞으면 새 영역(라벨)을 만든다.
+1. **새 일이 생기면** 해당 영역의 다음 번호로 이슈를 만들고(제목 `[ID] 이름`, 해당 하위 프로젝트 마일스톤, 프로젝트·영역 라벨), 문서 표에도 한 줄 추가한다. 영역에 안 맞으면 새 영역(라벨)을 만든다.
 2. **작업을 끝내면** 이슈에 완료 근거(커밋·문서 절)를 댓글로 남기고 닫는다. 막히거나 멈추면 상태 라벨을 바꾼다.
 3. 한 작업이 하루 이상 걸리거나 사람이 둘 이상 엮이면 **더 쪼갠다**(`W5-1` → `W5-1a`, `W5-1b` 처럼 붙이지 말고 새 번호로).
 4. **우선순위는 사용자가 정한다.** 각 문서 맨 위 「다음에 할 일」 표가 현재 순서다. Claude 는 제안만 하고 「(제안)」으로 표시한다.
