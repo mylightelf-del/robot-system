@@ -335,7 +335,7 @@ async function recipientsFor(siteId: string | null, destination: string) {
   return rows.find((r) => r.destination === destination) ?? rows.find((r) => r.destination === "*") ?? null;
 }
 
-/** 이 구간의 수신자: Wide Bot 에서 지시하면서 지정한 사람 → 목적지 수신자 → 사업장 기본 수신자('*'). */
+/** 이 구간의 수신자: Wide One 에서 지시하면서 지정한 사람 → 목적지 수신자 → 사업장 기본 수신자('*'). */
 async function legRecipients(leg: { siteId: string | null; destination: string; taskRef: string | null }): Promise<{ userIds: string[]; channels: Ch[]; contactIds: string[] } | null> {
   const rec = await recipientsFor(leg.siteId, leg.destination);
   if (leg.taskRef) {
@@ -349,7 +349,7 @@ async function legRecipients(leg: { siteId: string | null; destination: string; 
 
 /**
  * 명부 사람에게 문자를 누가 보내나(사용자 결정 2026-11-26): 기본 "robot" — 배송 지시 때 목적지에 번호를 넣어 로봇(PUDU)이 보낸다.
- * "solapi" 로 바꾸면 Wide Bot 이 솔라피로 직접 보낸다(도착·미수령·취소).
+ * "solapi" 로 바꾸면 Wide One 이 솔라피로 직접 보낸다(도착·미수령·취소).
  */
 export function contactSmsMode(): "robot" | "solapi" {
   return process.env.DELIVERY_CONTACT_SMS === "solapi" ? "solapi" : "robot";
@@ -370,7 +370,7 @@ async function sendSmsToContacts(contactIds: string[], text: (name: string) => s
   const rows = await db.select().from(schema.deliveryContacts).where(and(inArray(schema.deliveryContacts.id, contactIds), eq(schema.deliveryContacts.active, true)));
   if (contactSmsMode() === "robot") {
     if (robotSource === "openplatform") return rows.map((c) => `${c.name} 문자: 로봇이 발송`);
-    // 구형(에이전트)은 번호를 로봇에 넣을 수 없다 → 솔라피가 설정돼 있으면 Wide Bot 이 대신 보낸다
+    // 구형(에이전트)은 번호를 로봇에 넣을 수 없다 → 솔라피가 설정돼 있으면 Wide One 이 대신 보낸다
     if (!smsConfig()) return rows.map((c) => `${c.name} 문자 못 보냄(구형 로봇은 번호 전달 불가·문자 서비스 미설정)`);
   }
   const out: string[] = [];
@@ -422,7 +422,7 @@ export async function notifyArrival(legId: string, reminder: boolean): Promise<s
   else {
     const tz = site?.timezone ?? "Asia/Seoul";
     const m: Message = {
-      subject: `[Wide Bot] ${reminder ? "배송 수령 재알림" : "배송 도착"} — ${leg.destination}`,
+      subject: `[Wide One] ${reminder ? "배송 수령 재알림" : "배송 도착"} — ${leg.destination}`,
       tone: reminder ? "warning" : "good",
       title: reminder ? `아직 수령하지 않은 배송이 있습니다 — ${leg.destination}` : `배송로봇이 ${leg.destination}에 도착했습니다`,
       lines: [`로봇: ${robot?.name ?? leg.robotId}`, `도착: ${formatTime(leg.arrivedAt ?? now, tz)}`, "수령 후 로봇 화면에서 확인(완료)을 눌러 주세요."],
@@ -431,8 +431,8 @@ export async function notifyArrival(legId: string, reminder: boolean): Promise<s
       alimtalk: { template: reminder ? "DELIVERY_REMIND" : "DELIVERY_ARRIVED", variables: { "#{목적지}": leg.destination, "#{로봇}": robot?.name ?? leg.robotId, "#{시각}": formatTime(leg.arrivedAt ?? now, tz) } },
     };
     const u = rec.userIds.length ? await sendToUsers(rec.userIds, rec.channels, m, leg.id) : { sent: false, summary: "" };
-    const sms = await sendSmsToContacts(rec.contactIds, (name) => (reminder ? `[Wide Bot] ${name}님, ${leg.destination}에 도착한 배송을 아직 수령하지 않으셨습니다. 로봇에서 수령해 주세요.` : `[Wide Bot] ${name}님, 배송로봇이 ${leg.destination}에 도착했습니다. 물품을 수령해 주세요.`), leg.id, robot?.source);
-    // 로봇 문자 모드의 '로봇이 발송' 은 Wide Bot 이 보낸 것이 아니지만, 도착 알림 처리 완료로 본다(재알림은 로봇 몫이라 아래에서 건너뜀)
+    const sms = await sendSmsToContacts(rec.contactIds, (name) => (reminder ? `[Wide One] ${name}님, ${leg.destination}에 도착한 배송을 아직 수령하지 않으셨습니다. 로봇에서 수령해 주세요.` : `[Wide One] ${name}님, 배송로봇이 ${leg.destination}에 도착했습니다. 물품을 수령해 주세요.`), leg.id, robot?.source);
+    // 로봇 문자 모드의 '로봇이 발송' 은 Wide One 이 보낸 것이 아니지만, 도착 알림 처리 완료로 본다(재알림은 로봇 몫이라 아래에서 건너뜀)
     sent = u.sent || sms.length > 0;
     summary = [u.summary, ...sms].filter(Boolean).join(", ") || "보낼 채널 없음";
   }
@@ -452,8 +452,8 @@ async function notifyCancel(legId: string): Promise<void> {
   const rec = await legRecipients(leg);
   if (!rec) return;
   const robot = await db.query.deliveryRobots.findFirst({ where: eq(schema.deliveryRobots.id, leg.robotId) });
-  const sms = await sendSmsToContacts(rec.contactIds, (name) => `[Wide Bot] ${name}님, ${leg.destination} 배송이 취소되었습니다. 보낸 분께 확인해 주세요.`, `${leg.id}:cancel`, robot?.source);
-  const r = !rec.userIds.length ? { summary: "" } : await sendToUsers(rec.userIds, rec.channels, { tone: "warning", subject: `[Wide Bot] 배송 취소 — ${leg.destination}`, title: `${leg.destination} 배송이 취소되었습니다`, lines: [`로봇: ${robot?.name ?? leg.robotId}`, "보낸 사람에게 확인해 주세요."], url: `${baseUrl()}/delivery`, meta: { kind: "DELIVERY", refId: `${leg.id}:cancel`, siteId: leg.siteId }, alimtalk: { template: "DELIVERY_CANCEL", variables: { "#{목적지}": leg.destination, "#{로봇}": robot?.name ?? leg.robotId } } }, `${leg.id}:cancel`);
+  const sms = await sendSmsToContacts(rec.contactIds, (name) => `[Wide One] ${name}님, ${leg.destination} 배송이 취소되었습니다. 보낸 분께 확인해 주세요.`, `${leg.id}:cancel`, robot?.source);
+  const r = !rec.userIds.length ? { summary: "" } : await sendToUsers(rec.userIds, rec.channels, { tone: "warning", subject: `[Wide One] 배송 취소 — ${leg.destination}`, title: `${leg.destination} 배송이 취소되었습니다`, lines: [`로봇: ${robot?.name ?? leg.robotId}`, "보낸 사람에게 확인해 주세요."], url: `${baseUrl()}/delivery`, meta: { kind: "DELIVERY", refId: `${leg.id}:cancel`, siteId: leg.siteId }, alimtalk: { template: "DELIVERY_CANCEL", variables: { "#{목적지}": leg.destination, "#{로봇}": robot?.name ?? leg.robotId } } }, `${leg.id}:cancel`);
   await db.update(schema.deliveryLegs).set({ notifyResult: `${leg.notifyResult ? `${leg.notifyResult} / ` : ""}취소 알림: ${[r.summary, ...sms].filter(Boolean).join(", ")}` }).where(eq(schema.deliveryLegs.id, leg.id));
 }
 
@@ -463,7 +463,7 @@ async function notifyRobotProblem(robot: { id: string; name: string; siteId: str
   const rec = await recipientsFor(robot.siteId, "*");
   if (!rec || !rec.userIds.length) return "기본 수신자(*) 없음";
   const label = kind === "STUCK" ? "막힘(장애물)" : "운행 오류";
-  const r = await sendToUsers(rec.userIds, rec.channels as Ch[], { tone: "attention", subject: `[Wide Bot] 배송로봇 ${label} — ${robot.name}`, title: `배송로봇 ${robot.name}: ${label}`, lines: [kind === "STUCK" ? `${stuckMinutes()}분 넘게 장애물에 막혀 있습니다.` : "운행 중 이상으로 멈췄습니다.", ...(detail ? [`내용: ${detail}`] : []), "현장 확인이 필요합니다."], url: `${baseUrl()}/delivery`, meta: { kind: "DELIVERY", refId: `robot:${robot.id}:${kind}:${since}`, siteId: robot.siteId }, alimtalk: { template: "DELIVERY_PROBLEM", variables: { "#{로봇}": robot.name, "#{내용}": kind === "STUCK" ? `${stuckMinutes()}분 넘게 장애물에 막힘` : `운행 오류${detail ? `(${detail})` : ""}`, "#{시각}": formatTime(since) } } }, `robot:${robot.id}:${kind}:${since}`);
+  const r = await sendToUsers(rec.userIds, rec.channels as Ch[], { tone: "attention", subject: `[Wide One] 배송로봇 ${label} — ${robot.name}`, title: `배송로봇 ${robot.name}: ${label}`, lines: [kind === "STUCK" ? `${stuckMinutes()}분 넘게 장애물에 막혀 있습니다.` : "운행 중 이상으로 멈췄습니다.", ...(detail ? [`내용: ${detail}`] : []), "현장 확인이 필요합니다."], url: `${baseUrl()}/delivery`, meta: { kind: "DELIVERY", refId: `robot:${robot.id}:${kind}:${since}`, siteId: robot.siteId }, alimtalk: { template: "DELIVERY_PROBLEM", variables: { "#{로봇}": robot.name, "#{내용}": kind === "STUCK" ? `${stuckMinutes()}분 넘게 장애물에 막힘` : `운행 오류${detail ? `(${detail})` : ""}`, "#{시각}": formatTime(since) } } }, `robot:${robot.id}:${kind}:${since}`);
   return r.summary;
 }
 

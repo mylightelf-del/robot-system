@@ -143,7 +143,7 @@ export default function AccountScreen() {
       </Card>
 
       <Button title="로그아웃" variant="danger" onPress={() => Alert.alert("로그아웃", "이 기기의 로그인을 끝내고 푸시도 끕니다.", [{ text: "취소", style: "cancel" }, { text: "로그아웃", style: "destructive", onPress: () => void logout() }])} />
-      <Text style={[s.sub, { textAlign: "center" }]}>와이드봇 관제 앱 {APP_VERSION} · 서버 {apiBaseUrl.replace(/^https?:\/\//, "")}</Text>
+      <Text style={[s.sub, { textAlign: "center" }]}>와이드원 관제 앱 {APP_VERSION} · 서버 {apiBaseUrl.replace(/^https?:\/\//, "")}</Text>
     </ScrollView>
   );
 }

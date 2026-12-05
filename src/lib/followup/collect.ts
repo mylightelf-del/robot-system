@@ -2,7 +2,7 @@
  * 후속조치 수집기(robot_ops.py fetch_* 이관, docs/26).
  * - BIB: BIB 클라우드 계정(공식 파트너 API 에 경보·작업 결과 이력이 없어 원 업무와 같은 계정 조회). 조회만.
  * - CZ: CZ 운영포털 계정(원 업무와 같은 한국어 사유 → 이슈 키가 이어진다). 조회만.
- * - PUDU: Wide Bot DB(공개 API v1 과 같은 값 — 토큰 불필요).
+ * - PUDU: Wide One DB(공개 API v1 과 같은 값 — 토큰 불필요).
  * 계정 값은 서버 .env 에만(FOLLOWUP_BIB_USER/_PW_ENC, FOLLOWUP_CZ_USER/_PW). 로그·화면에 쓰지 않는다.
  */
 import { getDb, schema } from "@/lib/db/client";
@@ -54,8 +54,8 @@ export async function fetchCz(start: string, end: string, deviceIds: string[]): 
   return out;
 }
 
-/** PUDU: Wide Bot DB 의 모든 사업장(원 업무의 읽기 전용 토큰 범위와 같음). */
-export async function fetchWidebot(start: string, end: string) {
+/** PUDU: Wide One DB 의 모든 사업장(원 업무의 읽기 전용 토큰 범위와 같음). */
+export async function fetchWideOne(start: string, end: string) {
   const siteIds = (await getDb().select({ id: schema.sites.id }).from(schema.sites)).map((s) => s.id);
   const fromIso = new Date(`${start}T00:00:00+09:00`).toISOString();
   const toIso = new Date(`${end}T23:59:59.999+09:00`).toISOString();
@@ -82,7 +82,7 @@ export async function collectAll(cfg: FollowupConfig, start: string, end: string
   }
   if (need.has("pudu")) {
     try {
-      out.pudu = await fetchWidebot(start, end);
+      out.pudu = await fetchWideOne(start, end);
     } catch (e) {
       out.errors.pudu = (e as Error).message;
     }

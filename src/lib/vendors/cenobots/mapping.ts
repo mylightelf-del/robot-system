@@ -2,7 +2,7 @@ import type { ActualRun, CommonStatus, RunResult } from "@/lib/domain/types";
 import type { CzDeviceStatus, CzMaintenanceItem, CzMission, CzSchedule } from "./api";
 
 /**
- * CZ Robots(CenoBots) → Wide Bot 공통 모델 매핑. 모든 표는 이 파일 한 곳에 두고 tests/cenobots.test.ts 로 고정한다.
+ * CZ Robots(CenoBots) → Wide One 공통 모델 매핑. 모든 표는 이 파일 한 곳에 두고 tests/cenobots.test.ts 로 고정한다.
  */
 
 /** 작업 결과. 문서 설명은 DONE/STOP/ABEND, 응답 예제는 success/canceled/error 라 둘 다 받는다. */

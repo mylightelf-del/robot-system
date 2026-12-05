@@ -58,7 +58,7 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
         const steps = [
           ...agentSteps,
           ...opSteps,
-          { label: "알림 수신(로봇 → Wide Bot)", ok: health.eventsTotal > 0, detail: health.lastEventAt ? `마지막 ${relativeFromNow(health.lastEventAt, now)} · 24시간 ${health.events24h}건 · 누적 ${health.eventsTotal}건` : "아직 받은 알림 없음(배송·이동이 있어야 옴)" },
+          { label: "알림 수신(로봇 → Wide One)", ok: health.eventsTotal > 0, detail: health.lastEventAt ? `마지막 ${relativeFromNow(health.lastEventAt, now)} · 24시간 ${health.events24h}건 · 누적 ${health.eventsTotal}건` : "아직 받은 알림 없음(배송·이동이 있어야 옴)" },
         ];
         const allOk = steps.every((x) => x.ok);
         return (
@@ -223,7 +223,7 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
           ) : (
             <RecipientsEditor sites={v.sites.map((s) => ({ id: s.id, name: s.name }))} users={v.users} rows={v.recipients.map((r) => ({ id: r.id, siteId: r.siteId, destination: r.destination, userIds: r.userIds, channels: r.channels, enabled: r.enabled }))} destinationsBySite={destinationsBySite} />
           )}
-          <p className="text-xs text-gray-500 mt-2">「* 기본 수신자」는 목적지 설정이 없는 배송과 로봇 막힘·오류 알림을 받습니다. 앱 푸시는 Wide Bot 앱에 로그인한 직원만, 카카오톡은 내 계정에서 카카오를 연결한 직원만 받습니다. 메일은 계정 메일 주소로 갑니다.</p>
+          <p className="text-xs text-gray-500 mt-2">「* 기본 수신자」는 목적지 설정이 없는 배송과 로봇 막힘·오류 알림을 받습니다. 앱 푸시는 Wide One 앱에 로그인한 직원만, 카카오톡은 내 계정에서 카카오를 연결한 직원만 받습니다. 메일은 계정 메일 주소로 갑니다.</p>
         </Card>
       ) : null}
     </>

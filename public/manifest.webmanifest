@@ -1,7 +1,7 @@
 {
-  "name": "Wide Bot",
-  "short_name": "Wide Bot",
-  "description": "Wide Bot — 포스코와이드 청소로봇 통합관제",
+  "name": "Wide One",
+  "short_name": "Wide One",
+  "description": "Wide One — 포스코와이드 청소로봇 통합관제",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

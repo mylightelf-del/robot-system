@@ -105,7 +105,7 @@ export function CenobotsPanel({
         <div className="rounded border p-2 text-xs space-y-2">
           <div className="font-medium">허용 장비 {devices.length}대{devices[0]?.mock ? " (모의 픽스처)" : ""}</div>
           <table className="data">
-            <thead><tr><th></th><th>번호판</th><th>deviceOpenId</th><th>Wide Bot</th></tr></thead>
+            <thead><tr><th></th><th>번호판</th><th>deviceOpenId</th><th>Wide One</th></tr></thead>
             <tbody>
               {devices.map((d) => (
                 <tr key={d.deviceOpenId}>

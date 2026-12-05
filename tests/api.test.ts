@@ -30,7 +30,7 @@ async function call<P extends Record<string, string>>(handler: (req: Request, ct
   const headers: Record<string, string> = { "user-agent": "vitest-app", ...(opts.headers ?? {}) };
   if (opts.token) headers.authorization = `Bearer ${opts.token}`;
   if (opts.body !== undefined) headers["content-type"] = "application/json";
-  const req = new Request(`https://widebot.test${path}`, { method, headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+  const req = new Request(`https://wideone.test${path}`, { method, headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
   const res = await handler(req, { params: Promise.resolve(opts.params ?? ({} as P)) });
   const text = await res.text();
   let json: Record<string, unknown> = {};
@@ -98,7 +98,7 @@ describe("앱 API(/api/app): 토큰 로그인·사업장 범위·명령·기기�
   beforeEach(async () => {
     await resetAndSeed();
     fstate.sent = [];
-    process.env.APP_BASE_URL = "https://widebot.example";
+    process.env.APP_BASE_URL = "https://wideone.example";
     delete process.env.FCM_SERVICE_ACCOUNT_JSON;
     delete process.env.FCM_SERVICE_ACCOUNT_FILE;
     delete process.env.MAIL_MODE;

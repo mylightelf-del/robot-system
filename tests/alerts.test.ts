@@ -23,7 +23,7 @@ describe("운영 알림(미실행·무실적)·보고서 발송·구독·KPI", (
   beforeEach(async () => {
     await resetAndSeed();
     sent.length = 0;
-    process.env.APP_BASE_URL = "https://widebot.example";
+    process.env.APP_BASE_URL = "https://wideone.example";
     Object.assign(process.env, { MAIL_MODE: "live", MAIL_FROM: "관제 <noreply@widebot.kro.kr>", SES_ACCESS_KEY_ID: "AKIA-TEST", SES_SECRET_ACCESS_KEY: "x" });
     setEmailSenderForTest(async (m) => {
       sent.push(m);

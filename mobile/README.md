@@ -1,4 +1,4 @@
-# 와이드봇 관제 — 모바일 앱(Expo / React Native, TypeScript)
+# 와이드원 관제 — 모바일 앱(Expo / React Native, TypeScript)
 
 웹(`../src`)과 같은 서버의 `/api/app` 을 쓰는 현장용 앱. 설계·결정·절차는 `../docs/21-안드로이드-앱-설계.md`.
 

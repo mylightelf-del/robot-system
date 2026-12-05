@@ -70,7 +70,7 @@ describe("알림 발송(이메일·카카오톡)", () => {
   beforeEach(async () => {
     await resetAndSeed();
     Object.assign(kstate, { tokens: 0, sent: [], expireNext: false, refreshCalls: 0, giveNewRefresh: true });
-    process.env.APP_BASE_URL = "https://widebot.example";
+    process.env.APP_BASE_URL = "https://wideone.example";
     process.env.TOKEN_ENCRYPTION_KEY = randomBytes(32).toString("base64");
     process.env.KAKAO_REST_API_KEY = "rest-key";
     process.env.KAKAO_CLIENT_SECRET = "secret";
@@ -101,7 +101,7 @@ describe("알림 발송(이메일·카카오톡)", () => {
       return { messageId: "0100018c-test" };
     });
     expect(channelModes().EMAIL).toBe("live");
-    const ok = await deliver({ channel: "EMAIL", address: "ops@example.com" }, { subject: "[장애] <x>", title: "제목", lines: ["사업장: <A&B>"], url: "https://widebot.example/incidents" });
+    const ok = await deliver({ channel: "EMAIL", address: "ops@example.com" }, { subject: "[장애] <x>", title: "제목", lines: ["사업장: <A&B>"], url: "https://wideone.example/incidents" });
     expect(ok.status).toBe("SENT");
     expect(sent[0].to).toBe("ops@example.com");
     expect(sent[0].html).toContain("&lt;A&amp;B&gt;"); // HTML 이스케이프
@@ -136,15 +136,15 @@ describe("알림 발송(이메일·카카오톡)", () => {
     expect(open(row.accessToken)).toBe("at-1");
 
     const long = "가".repeat(300);
-    const s1 = await sendKakaoToUser(hq.id, long, "https://widebot.example/incidents");
+    const s1 = await sendKakaoToUser(hq.id, long, "https://wideone.example/incidents");
     expect(s1.ok).toBe(true);
     expect(kstate.sent[0].auth).toBe("Bearer at-1");
-    expect(kstate.sent[0].template).toMatchObject({ object_type: "text", link: { web_url: "https://widebot.example/incidents", mobile_web_url: "https://widebot.example/incidents" } });
+    expect(kstate.sent[0].template).toMatchObject({ object_type: "text", link: { web_url: "https://wideone.example/incidents", mobile_web_url: "https://wideone.example/incidents" } });
     expect(String(kstate.sent[0].template.text).length).toBe(200);
 
     kstate.expireNext = true;
     kstate.giveNewRefresh = false; // 남은 기간이 1개월 이상이면 새 리프레시 토큰이 오지 않는다(공식 문서)
-    const s2 = await sendKakaoToUser(hq.id, "두 번째", "https://widebot.example/");
+    const s2 = await sendKakaoToUser(hq.id, "두 번째", "https://wideone.example/");
     expect(s2.ok).toBe(true);
     expect(kstate.refreshCalls).toBe(1);
     expect(kstate.sent[1].auth).toBe("Bearer at-2");

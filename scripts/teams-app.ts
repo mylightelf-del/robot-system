@@ -15,18 +15,18 @@ if (!appId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
   process.exit(2);
 }
 const domain = domainArg ?? "widebot.kro.kr";
-const out = path.resolve(outArg ?? "widebot-teams-app.zip");
+const out = path.resolve(outArg ?? "wideone-teams-app.zip");
 
 const manifest = {
   $schema: "https://developer.microsoft.com/en-us/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
   manifestVersion: "1.17",
   version: "1.0.0",
   id: appId,
-  developer: { name: "Wide Bot", websiteUrl: `https://${domain}`, privacyUrl: `https://${domain}/privacy`, termsOfUseUrl: `https://${domain}/privacy` },
-  name: { short: "Wide Bot", full: "Wide Bot 통합관제 알림" },
+  developer: { name: "Wide One", websiteUrl: `https://${domain}`, privacyUrl: `https://${domain}/privacy`, termsOfUseUrl: `https://${domain}/privacy` },
+  name: { short: "Wide One", full: "Wide One 통합관제 알림" },
   description: {
     short: "로봇 배송 도착·장애 알림",
-    full: "Wide Bot 통합관제의 배송로봇 도착·수령 재알림·취소·막힘, 청소로봇 장애 알림을 받는 사람 개인 채팅으로 바로 보냅니다. 알림 전용 앱입니다.",
+    full: "Wide One 통합관제의 배송로봇 도착·수령 재알림·취소·막힘, 청소로봇 장애 알림을 받는 사람 개인 채팅으로 바로 보냅니다. 알림 전용 앱입니다.",
   },
   icons: { color: "color.png", outline: "outline.png" },
   accentColor: "#2563EB",

@@ -34,7 +34,7 @@ describe("개선 B: 청소 범위 증빙 · 조치 가이드/분석 · 소모품
     process.env.PUDU_API_APP_SECRET = MOCK_SECRET;
     process.env.PUDU_API_BASE_URL = mock.url;
     process.env.PUDU_SHOP_IDS = MOCK_SHOP;
-    process.env.APP_BASE_URL = "https://widebot.example";
+    process.env.APP_BASE_URL = "https://wideone.example";
     api = new PuduApi(new PuduClient({ apiAppKey: MOCK_KEY, apiAppSecret: MOCK_SECRET, baseUrl: mock.url, shopIds: [MOCK_SHOP] }));
   });
   afterAll(async () => {
@@ -168,7 +168,7 @@ describe("개선 B: 청소 범위 증빙 · 조치 가이드/분석 · 소모품
     expect(meta.siteIds).toEqual(["site-01"]);
     expect((await listApiTokens(hq))[0].id).toBe(meta.id);
     expect((await db().query.apiTokens.findFirst({ where: eq(schema.apiTokens.id, meta.id) }))!.tokenHash).not.toContain(token.slice(4, 12));
-    const req = (auth?: string) => new Request("https://widebot.example/api/v1/sites", { headers: auth ? { authorization: auth } : {} });
+    const req = (auth?: string) => new Request("https://wideone.example/api/v1/sites", { headers: auth ? { authorization: auth } : {} });
     expect((await authenticateApiToken(req())).ok).toBe(false);
     expect((await authenticateApiToken(req("Bearer wbt_wrong"))).ok).toBe(false);
     const ok = await authenticateApiToken(req(`Bearer ${token}`));

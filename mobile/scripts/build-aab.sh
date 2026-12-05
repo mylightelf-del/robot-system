@@ -3,7 +3,7 @@
 # 서명: 업로드 키(사용자 보관). Play 앱 서명을 쓰므로 실제 배포 서명은 Google 이 관리하고, 이 키는 '업로드' 용이다(분실 시 Play Console 에서 재설정 신청 가능).
 # 환경변수(모두 필요): UPLOAD_KEYSTORE=경로 UPLOAD_KEYSTORE_PASSWORD=… UPLOAD_KEY_ALIAS=… UPLOAD_KEY_PASSWORD=…
 # 비밀값은 명령줄이 아니라 환경변수 파일(예: ~/.widebot-upload.env, 권한 600)에서 `set -a; . 파일; set +a` 로 읽어 온다.
-# 사용: cd mobile && ./scripts/build-aab.sh   → mobile/dist/widebot-<버전>-<versionCode>.aab
+# 사용: cd mobile && ./scripts/build-aab.sh   → mobile/dist/wideone-<버전>-<versionCode>.aab
 # 업로드할 때마다 app.json 의 android.versionCode 를 1 올려야 한다(Play 는 같은 versionCode 를 두 번 받지 않는다).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -38,7 +38,7 @@ PY
 ver="$(node -p "require('./app.json').expo.version")"
 code="$(node -p "require('./app.json').expo.android.versionCode")"
 mkdir -p dist
-out="dist/widebot-${ver}-${code}.aab"
+out="dist/wideone-${ver}-${code}.aab"
 cp android/app/build/outputs/bundle/release/app-release.aab "$out"
 rm -f android/app/upload.keystore
 echo "AAB: $out ($(du -h "$out" | cut -f1)) — Play Console 내부 테스트에 업로드"

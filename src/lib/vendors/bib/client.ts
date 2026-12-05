@@ -6,7 +6,7 @@ import { createPrivateKey, randomBytes, sign, type KeyObject } from "node:crypto
  *   서명 원문 = serviceKey + timestamp(십진) + nonceB64 (UTF-8, 구분자 없음), Ed25519(PKCS#8 PEM). 응답 201 { accessToken, expiresIn, expiresAt, tokenType }
  * - 로봇 API: Authorization: Bearer <accessToken>. 토큰은 메모리에만(로그·URL·코드에 넣지 않음), 만료 30초 전 재로그인.
  * - 조회 401 → 토큰 폐기·재로그인 후 1회만 재요청(가이드 「오류별 처리」). 로그인 실패·제어 요청은 자동 재전송하지 않는다.
- * - Wide Bot 은 조회 전용: GET 만 허용(제어 경로는 요청 전에 막는다).
+ * - Wide One 은 조회 전용: GET 만 허용(제어 경로는 요청 전에 막는다).
  * 비밀값(BIB_PRIVATE_KEY_B64)은 서버 .env 에만.
  */
 export interface BibConfig {

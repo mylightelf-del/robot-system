@@ -83,10 +83,10 @@ export async function sendAlimtalk(cfg: SolapiConfig, to: string, templateKey: s
  * 검수 뒤 받은 템플릿 ID 를 SOLAPI_TEMPLATES={"DELIVERY_ARRIVED":"KA01TP...", ...} 로 서버 .env 에 넣는다.
  */
 export const ALIMTALK_TEMPLATE_DRAFTS: Record<string, string> = {
-  DELIVERY_ARRIVED: "[Wide Bot] 배송 도착 안내\n배송로봇이 #{목적지}에 도착했습니다.\n\n- 로봇: #{로봇}\n- 도착 시각: #{시각}\n\n수령 후 로봇 화면에서 확인(완료)을 눌러 주세요.",
-  DELIVERY_REMIND: "[Wide Bot] 배송 수령 안내\n#{목적지}에 도착한 배송을 아직 수령하지 않았습니다.\n\n- 로봇: #{로봇}\n- 도착 시각: #{시각}\n\n수령 후 로봇 화면에서 확인(완료)을 눌러 주세요.",
-  DELIVERY_CANCEL: "[Wide Bot] 배송 취소 안내\n#{목적지} 배송이 취소되었습니다.\n\n- 로봇: #{로봇}\n\n보낸 분께 확인해 주세요.",
-  DELIVERY_PROBLEM: "[Wide Bot] 배송로봇 이상 안내\n배송로봇 #{로봇}에 이상이 있습니다.\n\n- 내용: #{내용}\n- 시각: #{시각}\n\n현장 확인이 필요합니다.",
+  DELIVERY_ARRIVED: "[Wide One] 배송 도착 안내\n배송로봇이 #{목적지}에 도착했습니다.\n\n- 로봇: #{로봇}\n- 도착 시각: #{시각}\n\n수령 후 로봇 화면에서 확인(완료)을 눌러 주세요.",
+  DELIVERY_REMIND: "[Wide One] 배송 수령 안내\n#{목적지}에 도착한 배송을 아직 수령하지 않았습니다.\n\n- 로봇: #{로봇}\n- 도착 시각: #{시각}\n\n수령 후 로봇 화면에서 확인(완료)을 눌러 주세요.",
+  DELIVERY_CANCEL: "[Wide One] 배송 취소 안내\n#{목적지} 배송이 취소되었습니다.\n\n- 로봇: #{로봇}\n\n보낸 분께 확인해 주세요.",
+  DELIVERY_PROBLEM: "[Wide One] 배송로봇 이상 안내\n배송로봇 #{로봇}에 이상이 있습니다.\n\n- 내용: #{내용}\n- 시각: #{시각}\n\n현장 확인이 필요합니다.",
 };
 
 // ---------------------------------------------------------------- 문자(SMS/LMS) — 사용자 요청 2026-11-26

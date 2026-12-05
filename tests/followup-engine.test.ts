@@ -84,7 +84,7 @@ describe("판정 규칙", () => {
       ["fault", "11:00 위치 인식에 실패하여 작업이 중단되었습니다 (3회)"],
     ]);
     expect(judgePudu("1층", { ...wb, runs: [wb.runs[1]], incidents: [] }, "2026-11-30", "2026-11-30")[0].text).toBe("운행 기록 없음");
-    expect(judgePudu("없는로봇", wb, "2026-11-30", "2026-11-30")[0].text).toBe("Widebot에 로봇 없음");
+    expect(judgePudu("없는로봇", wb, "2026-11-30", "2026-11-30")[0].text).toBe("Wide One에 로봇 없음");
   });
 });
 

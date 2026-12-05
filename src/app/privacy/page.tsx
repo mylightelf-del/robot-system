@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-export const metadata: Metadata = { title: "개인정보처리방침 — 와이드봇 관제" };
+export const metadata: Metadata = { title: "개인정보처리방침 — 와이드원 관제" };
 
 const UPDATED = "2026-11-08";
 
@@ -14,12 +14,12 @@ export default function PrivacyPage() {
     <article className="max-w-2xl mx-auto text-sm leading-relaxed text-gray-800 space-y-5">
       <header>
         <h1 className="text-xl font-bold text-navy">개인정보처리방침</h1>
-        <p className="text-xs text-gray-500 mt-1">와이드봇 관제(청소로봇 통합관제) 웹·안드로이드 앱 · 시행일 {UPDATED}</p>
+        <p className="text-xs text-gray-500 mt-1">와이드원 관제(청소로봇 통합관제) 웹·안드로이드 앱 · 시행일 {UPDATED}</p>
       </header>
 
       <section>
         <h2 className="font-semibold text-navy">1. 이 서비스는 무엇인가</h2>
-        <p>와이드봇 관제는 건물 청소로봇의 상태·작업 실적·장애를 운영사(본사·현장 담당자)와 고객사 담당자가 확인하고 관리하는 업무용 시스템입니다. 계정은 운영사 관리자가 초대 링크로 만들어 주며, 누구나 가입하는 서비스가 아닙니다.</p>
+        <p>와이드원 관제는 건물 청소로봇의 상태·작업 실적·장애를 운영사(본사·현장 담당자)와 고객사 담당자가 확인하고 관리하는 업무용 시스템입니다. 계정은 운영사 관리자가 초대 링크로 만들어 주며, 누구나 가입하는 서비스가 아닙니다.</p>
       </section>
 
       <section>

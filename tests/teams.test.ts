@@ -10,7 +10,7 @@ import { POST as agentNotifyPOST } from "@/app/api/webhooks/pudu-agent/route";
 import { getDb, resetAndSeed, schema, user } from "./helpers";
 
 /**
- * 가상 시험: 로봇 → (가상) 에이전트 웹훅 → Wide Bot → (가상) Teams 워크플로 웹훅 → 개인별 카드.
+ * 가상 시험: 로봇 → (가상) 에이전트 웹훅 → Wide One → (가상) Teams 워크플로 웹훅 → 개인별 카드.
  * Teams 쪽은 실제 Power Automate 대신 이 파일의 HTTP 서버가 받는다(202 응답, 본문 기록).
  * TEAMS_SIM_OUT=<경로> 로 받은 본문을 파일로 남길 수 있다(카드 미리보기용).
  */

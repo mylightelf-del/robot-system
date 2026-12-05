@@ -161,9 +161,9 @@ export async function handleBotActivity(cfg: TeamsBotConfig, a: BotActivity): Pr
   }
   const row = { aadObjectId: aad, email, upn, name, tenantId, conversationId: conv.id, serviceUrl: a.serviceUrl, removedAt: null, updatedAt: nowIso() };
   await db.insert(schema.teamsConversations).values(row).onConflictDoUpdate({ target: schema.teamsConversations.aadObjectId, set: { ...row, email: email ?? sql`${schema.teamsConversations.email}`, upn: upn ?? sql`${schema.teamsConversations.upn}` } });
-  const welcome = "Wide Bot 알림이 이 채팅으로 옵니다(배송 도착·장애 등). 받는 항목은 Wide Bot 화면에서 바꿀 수 있습니다.";
+  const welcome = "Wide One 알림이 이 채팅으로 옵니다(배송 도착·장애 등). 받는 항목은 Wide One 화면에서 바꿀 수 있습니다.";
   const isInstall = a.type === "installationUpdate" || (a.type === "conversationUpdate" && !!a.membersAdded?.some((m) => m.id === a.recipient?.id));
-  return { stored: true, reply: isInstall ? welcome : a.type === "message" ? "이 채팅은 알림 전용입니다. 자세한 내용은 Wide Bot 화면에서 확인하세요." : undefined };
+  return { stored: true, reply: isInstall ? welcome : a.type === "message" ? "이 채팅은 알림 전용입니다. 자세한 내용은 Wide One 화면에서 확인하세요." : undefined };
 }
 
 /** 같은 대화에 짧은 답장(설치 환영·안내). 실패해도 무시. */
@@ -186,7 +186,7 @@ export async function findConversation(email: string) {
 /** 개인에게 카드 1건(직접 발송). 앱이 설치되지 않은 사람은 보낼 대화가 없어 실패로 남긴다. */
 export async function sendBotCard(cfg: TeamsBotConfig, email: string, card: Record<string, unknown>, summary: string): Promise<{ ok: boolean; reason: string }> {
   const conv = await findConversation(email);
-  if (!conv) return { ok: false, reason: "Teams 앱(Wide Bot)이 이 직원에게 설치되지 않음 — Teams 관리 센터 설치 정책 확인" };
+  if (!conv) return { ok: false, reason: "Teams 앱(Wide One)이 이 직원에게 설치되지 않음 — Teams 관리 센터 설치 정책 확인" };
   try {
     const t0 = Date.now();
     const res = await connector(cfg, "POST", conv.serviceUrl, `v3/conversations/${encodeURIComponent(conv.conversationId)}/activities`, {

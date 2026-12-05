@@ -82,7 +82,7 @@ describe("Teams 봇 직접 발송", () => {
     expect(rows[0]).toMatchObject({ aadObjectId: "aad-hq", email: "hq-admin@example.invalid", conversationId: "a:conv-aad-hq", serviceUrl: SERVICE, removedAt: null });
     const welcome = calls.find((c) => c.method === "POST" && c.url.endsWith("/activities"));
     expect(welcome?.auth).toBe("Bearer bot-token-xyz");
-    expect((welcome?.body as { text: string }).text).toContain("Wide Bot 알림");
+    expect((welcome?.body as { text: string }).text).toContain("Wide One 알림");
 
     await post(installActivity("29:x", "aad-x", "other-tenant"), jwt(goodClaims()));
     expect(await getDb().select().from(schema.teamsConversations)).toHaveLength(1);

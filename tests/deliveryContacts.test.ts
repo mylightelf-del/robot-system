@@ -105,7 +105,7 @@ describe("배송 받는 사람 명부·문자 알림", () => {
     delete process.env.DELIVERY_CONTACT_SMS;
   });
 
-  it("(기본) 구형(에이전트) 로봇: 번호를 로봇에 넣지 않고(에이전트가 거부), 문자 서비스가 있으면 Wide Bot 이 대신 보낸다", async () => {
+  it("(기본) 구형(에이전트) 로봇: 번호를 로봇에 넣지 않고(에이전트가 거부), 문자 서비스가 있으면 Wide One 이 대신 보낸다", async () => {
     const hq = await user("u-hq");
     await syncDeliveryCatalog(new AgentClient(agentMockTransport, MOCK_DEVICE_ID));
     await syncDeliveryState(new AgentClient(agentMockTransport, MOCK_DEVICE_ID));

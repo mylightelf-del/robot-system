@@ -10,10 +10,10 @@ import { PwaRegister } from "@/components/PwaRegister";
 import { FontLoader } from "@/components/FontLoader";
 
 export const metadata: Metadata = {
-  title: "Wide Bot",
-  description: "Wide Bot — 포스코와이드 청소로봇 통합관제",
+  title: "Wide One",
+  description: "Wide One — 포스코와이드 청소로봇 통합관제",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, statusBarStyle: "default", title: "Wide Bot" },
+  appleWebApp: { capable: true, statusBarStyle: "default", title: "Wide One" },
   icons: { icon: "/icons/icon-192.png", apple: "/icons/apple-touch-icon.png" },
 };
 
@@ -55,7 +55,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <Link href="/" className="inline-flex items-center gap-2 font-bold text-base sm:text-lg whitespace-nowrap tracking-tight">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/icons/icon-192.png" alt="" className="h-7 w-7 rounded-lg ring-1 ring-white/20" />
-              <span>Wide Bot</span>
+              <span>Wide One</span>
               <span className="hidden sm:inline text-[11px] font-normal text-white/60 tracking-normal">by 포스코와이드</span>
             </Link>
             <div className="ml-auto flex items-center gap-2 text-xs sm:text-sm">
@@ -66,7 +66,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         </header>
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-5 sm:py-7">{children}</main>
         <footer className="no-print text-xs text-slate-400 px-4 py-5 text-center">
-          <span className="font-semibold text-slate-500">Wide Bot</span> · 청소로봇 통합관제 · 만든 곳: <span className="text-slate-500">포스코와이드</span> · 시간 표시: 사업장 시간대(Asia/Seoul)
+          <span className="font-semibold text-slate-500">Wide One</span> · 청소로봇 통합관제 · 만든 곳: <span className="text-slate-500">포스코와이드</span> · 시간 표시: 사업장 시간대(Asia/Seoul)
         </footer>
       </body>
     </html>

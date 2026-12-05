@@ -33,7 +33,7 @@ export default function LoginScreen() {
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 20 }} keyboardShouldPersistTaps="handled">
           <View style={{ marginBottom: 24 }}>
-            <Text style={{ color: C.white, fontSize: 26, fontWeight: "800" }}>와이드봇 관제</Text>
+            <Text style={{ color: C.white, fontSize: 26, fontWeight: "800" }}>와이드원 관제</Text>
             <Text style={{ color: "#c7d2fe", marginTop: 4 }}>청소로봇 통합관제 · 현장용 앱</Text>
           </View>
           <View style={[s.card, { gap: 10 }]}>

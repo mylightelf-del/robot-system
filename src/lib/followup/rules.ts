@@ -143,7 +143,7 @@ export function judgeCz(plate: string, missions: CzMission[], start: string, end
   return notes;
 }
 
-// ------------------------------------------------------------------ PUDU(Wide Bot 데이터 — 공개 API v1 과 같은 모양)
+// ------------------------------------------------------------------ PUDU(Wide One 데이터 — 공개 API v1 과 같은 모양)
 export interface WbRobot {
   id: string;
   name: string;
@@ -163,7 +163,7 @@ export interface WbIncident {
 
 export function judgePudu(name: string, wb: { robots: WbRobot[]; runs: WbRun[]; incidents: WbIncident[] }, start: string, end: string): Note[] {
   const rid = wb.robots.find((r) => r.name === name)?.id;
-  if (!rid) return [note("Widebot에 로봇 없음", "ops")];
+  if (!rid) return [note("Wide One에 로봇 없음", "ops")];
   const inRange = (iso: string) => {
     const d = kstDate(iso);
     return start <= d && d <= end;

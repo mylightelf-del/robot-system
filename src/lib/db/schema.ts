@@ -800,7 +800,7 @@ export const deliveryEvents = pgTable(
   (t) => [index("delivery_events_pending_idx").on(t.processedAt, t.receivedAt)],
 );
 
-/** Wide Bot 에서 보낸 배송 지시·호출(docs/23). 트레이별 목적지와 그 배송의 수신자(지정하면 목적지 수신자 대신 이 사람에게 알림). */
+/** Wide One 에서 보낸 배송 지시·호출(docs/23). 트레이별 목적지와 그 배송의 수신자(지정하면 목적지 수신자 대신 이 사람에게 알림). */
 export const deliveryOrders = pgTable(
   "delivery_orders",
   {
@@ -836,7 +836,7 @@ export const deliveryPresets = pgTable("delivery_presets", {
 });
 
 /**
- * Teams 봇 개인 채팅 주소록(docs/24). 직원에게 Wide Bot 앱이 설치되면(관리자 일괄 설치 포함) 봇이 받은 설치 알림에서 저장한다.
+ * Teams 봇 개인 채팅 주소록(docs/24). 직원에게 Wide One 앱이 설치되면(관리자 일괄 설치 포함) 봇이 받은 설치 알림에서 저장한다.
  * 알림은 이 대화로 바로 보낸다(Bot Framework 직접 발송). 이메일·UPN 은 소문자로 저장해 사용자 이메일과 맞춘다.
  */
 export const teamsConversations = pgTable(
@@ -857,7 +857,7 @@ export const teamsConversations = pgTable(
 );
 
 /**
- * 배송 받는 사람 명부(사용자 요청 2026-11-26): Wide Bot 계정이 없는 직원도 이름으로 골라 배송하고 도착 문자를 받게 한다.
+ * 배송 받는 사람 명부(사용자 요청 2026-11-26): Wide One 계정이 없는 직원도 이름으로 골라 배송하고 도착 문자를 받게 한다.
  * 개인정보(이름·휴대폰)이므로 운영 DB 에만 둔다(저장소·문서·시험 데이터에 실명부 금지). 화면에서는 번호를 가린다.
  * destination: 이 사람에게 보낼 때 쓰는 로봇 목적지(기본: 근무층 "8F" → "8층").
  */

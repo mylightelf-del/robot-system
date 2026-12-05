@@ -60,9 +60,9 @@ export function teamsCard(m: TeamsMessage): Record<string, unknown> {
       { type: "TextBlock", text: m.title, weight: "Bolder", size: "Medium", wrap: true, color: m.tone ?? "accent" },
       ...(facts.length ? [{ type: "FactSet", facts }] : []),
       ...notes.map((t) => ({ type: "TextBlock", text: t, wrap: true, spacing: "Small" })),
-      { type: "TextBlock", text: "Wide Bot 통합관제", size: "Small", isSubtle: true, spacing: "Medium" },
+      { type: "TextBlock", text: "Wide One 통합관제", size: "Small", isSubtle: true, spacing: "Medium" },
     ],
-    actions: m.url ? [{ type: "Action.OpenUrl", title: "Wide Bot 에서 보기", url: m.url }] : [],
+    actions: m.url ? [{ type: "Action.OpenUrl", title: "Wide One 에서 보기", url: m.url }] : [],
   };
 }
 

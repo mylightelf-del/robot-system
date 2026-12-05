@@ -14,7 +14,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/icons/icon-192.png" alt="" className="h-10 w-10 rounded-xl" />
           <div>
-            <h1 className="text-lg font-bold text-navy tracking-tight leading-tight">Wide Bot 로그인</h1>
+            <h1 className="text-lg font-bold text-navy tracking-tight leading-tight">Wide One 로그인</h1>
             <p className="text-xs text-slate-500">포스코와이드 청소로봇 통합관제 · 초대 링크로 비밀번호를 설정한 계정</p>
           </div>
         </div>
