@@ -23,6 +23,7 @@ import { notifyConsumables, notifyMissedRuns, notifyNoActivity } from "@/lib/ser
 import { keepKakaoLinksAlive } from "@/lib/notify/kakao";
 import { channelModes } from "@/lib/notify/notifier";
 import { followupTick } from "@/lib/services/followup";
+import { generatePmInspections } from "@/lib/services/pm";
 
 const tickSeconds = Number(process.env.SIMULATION_TICK_SECONDS ?? 2);
 const vendorMode = process.env.VENDOR_MODE || "sample";
@@ -84,6 +85,13 @@ async function main() {
   } else if (vendorMode !== "sample") {
     log("live 모드이지만 PUDU 키가 설정되지 않았습니다(PUDU_API_APP_KEY/SECRET/CLUSTER).");
   }
+  // 점검(PM, docs/27): 예정·소모품 교체 점검 만들기(멱등) — 1시간마다
+  jobs.push(
+    loop("pm-generate", 3600_000, async () => {
+      const r = await generatePmInspections();
+      if (r.created || r.consumables) log(`점검 예정 생성: 정기 ${r.created}건 · 소모품 ${r.consumables}건`);
+    }),
+  );
   // 청소로봇 오류 후속조치(docs/26): 월~금 07·14·16시 단계. 모드는 화면 설정(off 면 아무것도 안 함).
   jobs.push(
     loop("followup", 60_000, async () => {

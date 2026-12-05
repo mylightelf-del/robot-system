@@ -113,7 +113,10 @@ export async function notifyConsumables(now: string = nowIso(), db: DbLike = get
   if (robots.length === 0) return 0;
   const robotIds = robots.map((x) => x.r.id);
   const low = await db.select().from(schema.maintenanceItems).where(and(inArray(schema.maintenanceItems.robotId, robotIds), sql`${schema.maintenanceItems.remainingPct} is not null and ${schema.maintenanceItems.remainingPct} < ${LOW_CONSUMABLE_PCT}`));
-  const overdue = await db.select().from(schema.inspections).where(and(inArray(schema.inspections.robotId, robotIds), isNull(schema.inspections.doneAt), sql`${schema.inspections.dueAt} < ${now}`));
+  // 지연 = 예정일 + 단계별 유예일(docs/27: 주간 2·월간 7·분기 14·소모품 14일)이 지남
+  const { getPmSettings, isOverdue } = await import("./pm");
+  const pmS = await getPmSettings(db);
+  const overdue = (await db.select().from(schema.inspections).where(and(inArray(schema.inspections.robotId, robotIds), isNull(schema.inspections.doneAt), sql`${schema.inspections.dueAt} < ${now}`))).filter((i) => isOverdue(i, pmS, now));
   const refs = [...low.map((m) => `cons:${m.robotId}:${m.name}`), ...overdue.map((i) => `insp:${i.id}`)];
   if (refs.length === 0) return 0;
   const repeatSince = new Date(new Date(now).getTime() - CONSUMABLE_REPEAT_DAYS * 86400_000).toISOString();
@@ -141,7 +144,7 @@ export async function notifyConsumables(now: string = nowIso(), db: DbLike = get
     const ref = `insp:${i.id}`;
     if (doneInsp.has(ref)) continue;
     const rb = robots.find((x) => x.r.id === i.robotId)!;
-    await send(i.robotId, ref, `[청소로봇 점검 기한] ${rb.site.name} ${rb.r.name} — ${i.item}`, `[점검 기한 지남] ${rb.site.name} · ${rb.r.name}`, [`사업장: ${rb.site.name}`, `로봇: ${rb.r.name}`, `점검 항목: ${i.item}`, `기한: ${formatDateTime(i.dueAt, rb.site.timezone)}`, "안내: 점검을 마치면 로봇 화면의 점검표에서 완료 처리하세요."]);
+    await send(i.robotId, ref, `[청소로봇 점검 기한] ${rb.site.name} ${rb.r.name} — ${i.item}`, `[점검 기한 지남] ${rb.site.name} · ${rb.r.name}`, [`사업장: ${rb.site.name}`, `로봇: ${rb.r.name}`, `점검 항목: ${i.item}`, `기한: ${formatDateTime(i.dueAt, rb.site.timezone)}`, "안내: 점검을 마치면 Wide One 「점검」 화면에서 완료 처리하세요."]);
   }
   return sent;
 }

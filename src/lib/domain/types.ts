@@ -376,6 +376,8 @@ export interface Inspection {
   doneAt: string | null;
   doneBy: string | null;
   note: string | null;
+  stage?: string | null;
+  checklist?: { label: string; ok: boolean }[] | null;
 }
 
 export interface MaintenanceItem {

@@ -704,3 +704,26 @@ export async function followupSettingsAction(input: import("@/lib/services/follo
     return { message: "설정 저장" };
   });
 }
+
+// ---- 점검(PM, docs/27) ----
+export async function completePmAction(inspectionId: string, checked: string[], note: string): Promise<ActionResult> {
+  return run(async () => {
+    const { completePm } = await import("@/lib/services/pm");
+    await completePm(await getCurrentUser(), inspectionId, { checked, note });
+    return { message: "점검 완료 기록" };
+  });
+}
+export async function setPmOverrideAction(robotId: string, stage: "WEEKLY" | "MONTHLY" | "QUARTERLY", enabled: boolean, intervalDays: number | null): Promise<ActionResult> {
+  return run(async () => {
+    const { setPmOverride } = await import("@/lib/services/pm");
+    await setPmOverride(await getCurrentUser(), robotId, stage, { enabled, intervalDays });
+    return { message: "점검 계획 저장" };
+  });
+}
+export async function setPmSettingsAction(input: import("@/lib/pm/templates").PmSettings): Promise<ActionResult> {
+  return run(async () => {
+    const { setPmSettings } = await import("@/lib/services/pm");
+    await setPmSettings(await getCurrentUser(), input);
+    return { message: "기준 저장" };
+  });
+}

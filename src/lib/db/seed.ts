@@ -11,6 +11,8 @@ const TABLES_IN_DELETE_ORDER = [
   "delivery_orders",
   "delivery_events",
   "delivery_legs",
+  "pm_overrides",
+  "pm_settings",
   "followup_store",
   "followup_runs",
   "followup_replies",

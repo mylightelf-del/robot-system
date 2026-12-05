@@ -440,6 +440,33 @@ export const inspections = pgTable("inspections", {
   doneAt: isoTimestamp(),
   doneBy: text(),
   note: text(),
+  /** 점검 계획 단계(docs/27): WEEKLY·MONTHLY·QUARTERLY·CONSUMABLE. 수기 기록·옛 행은 null. */
+  stage: text(),
+  /** 항목 체크(완료 때 저장). 이상 항목은 ok=false. */
+  checklist: jsonb().$type<{ label: string; ok: boolean }[] | null>(),
+});
+
+/** 점검 계획 로봇별 예외(기본은 기종 템플릿 — src/lib/pm/templates.ts). */
+export const pmOverrides = pgTable(
+  "pm_overrides",
+  {
+    robotId: text()
+      .notNull()
+      .references(() => robots.id),
+    stage: text().notNull(),
+    enabled: boolean().notNull().default(true),
+    intervalDays: integer(),
+    note: text(),
+    updatedAt: isoTimestamp().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.robotId, t.stage] })],
+);
+
+/** 점검 기준값(지연 유예일·소모품 기준 %·미리 만들 기간) — 한 행(id="default"). */
+export const pmSettings = pgTable("pm_settings", {
+  id: text().primaryKey(),
+  data: jsonb().notNull(),
+  updatedAt: isoTimestamp().notNull(),
 });
 
 export const maintenanceItems = pgTable("maintenance_items", {

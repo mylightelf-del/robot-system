@@ -52,7 +52,7 @@ export function InspectionPanel({ robotId, inspections, canEdit, tz }: { robotId
         </div>
       )}
       <ResultLine result={result} />
-      <p className="text-xs text-gray-500">API 로 제공되지 않는 점검(물 보충·오수 처리·브러시 청소 등)은 수기 기록으로 관리합니다.</p>
+      <p className="text-xs text-gray-500">정기 점검(주간·월간·제조사)·소모품 교체는 「점검」 화면에서 항목을 체크해 완료합니다. 그 밖의 작업은 수기 기록으로 남깁니다.</p>
     </div>
   );
 }
