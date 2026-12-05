@@ -67,6 +67,7 @@ export default async function FollowupPage() {
           ) : (
             <Empty>미처리 이슈 없음</Empty>
           )}
+          <div className="text-xs text-slate-500 mt-2">빨간 경과일 = 미조치 {v.escalateDays}일 이상(14시에 알림 대상)</div>
           {v.replies.length ? <div className="text-xs text-slate-500 mt-2">오늘 입력한 회신: {v.replies.map((r) => `${r.issueId} ${r.status ?? ""}`).join(", ")} — 16시에 반영</div> : null}
         </Card>
       </div>

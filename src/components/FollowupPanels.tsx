@@ -56,7 +56,7 @@ export function ShadowRunButtons() {
   );
 }
 
-export function IssueRow({ issue }: { issue: { id: string; site: string; zone: string; robot: string; title: string; status: string; first: string; count: number; cause?: string; action: string; eta: string } }) {
+export function IssueRow({ issue }: { issue: { id: string; site: string; zone: string; robot: string; title: string; status: string; first: string; count: number; cause?: string; action: string; eta: string; ask: string; age: number; overdue: boolean } }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ status: "조치예정", cause: issue.cause ?? "", action: issue.action ?? "", eta: issue.eta ?? "" });
   const { pending, result, run } = useAction();
@@ -66,7 +66,8 @@ export function IssueRow({ issue }: { issue: { id: string; site: string; zone: s
       <td className="py-1.5 pr-2">
         <div className="text-xs text-slate-500">{issue.site} {`${issue.zone} ${issue.robot}`.trim()}</div>
         <div>{issue.title}</div>
-        <div className="text-xs text-slate-500">처음 {issue.first}{issue.count > 1 ? ` · 재발생 ${issue.count}일` : ""}</div>
+        <div className="text-xs text-slate-500">처음 {issue.first}{issue.count > 1 ? ` · 재발생 ${issue.count}일` : ""} · <span className={issue.overdue ? "text-red-700 font-medium" : ""}>{issue.age}일째</span></div>
+        <div className="text-xs text-slate-500">AS 요청: {issue.ask}</div>
       </td>
       <td className="py-1.5 pr-2 text-xs">
         <div className="font-medium">{issue.status}</div>
@@ -110,7 +111,7 @@ export function IssueRow({ issue }: { issue: { id: string; site: string; zone: s
   );
 }
 
-type SettingsView = { vendors: { key: string; name: string; to: string; greet: string; label: string }[]; sites: { name: string; key: string; to: string; greet: string }[]; siteNames: string[]; sign: string; senderIntro: string; alertTo: string; times: Record<"morning" | "midday" | "evening", string> };
+type SettingsView = { escalateDays: number; escalateTo: string; weekly: boolean; vendors: { key: string; name: string; to: string; greet: string; label: string }[]; sites: { name: string; key: string; to: string; greet: string }[]; siteNames: string[]; sign: string; senderIntro: string; alertTo: string; times: Record<"morning" | "midday" | "evening", string> };
 
 export function SettingsForm({ initial }: { initial: SettingsView }) {
   const [v, setV] = useState(initial);
@@ -149,6 +150,19 @@ export function SettingsForm({ initial }: { initial: SettingsView }) {
         <label className="text-xs">서명<input className={inp} value={v.sign} onChange={(e) => setV({ ...v, sign: e.target.value })} /></label>
         <label className="text-xs">Teams 실패 시 보고받을 메일<input className={inp} value={v.alertTo} onChange={(e) => setV({ ...v, alertTo: e.target.value })} /></label>
       </div>
+      <div className="grid sm:grid-cols-[12rem_1fr] gap-2 items-start">
+        <label className="text-xs">
+          미조치 알림 기준(일)
+          <input className={inp} type="number" min={1} max={30} value={v.escalateDays} onChange={(e) => setV({ ...v, escalateDays: Number(e.target.value) })} />
+          <span className="flex items-center gap-1 mt-2">
+            <input type="checkbox" checked={v.weekly} onChange={(e) => setV({ ...v, weekly: e.target.checked })} /> 금요일 16시 주간 정리 게시
+          </span>
+        </label>
+        <label className="text-xs">
+          미조치 알림 받는 사람(한 줄에 한 명 — 회사 메일 주소면 Teams 개인 알림, 「메일:주소」면 메일)
+          <textarea className={inp} rows={3} value={v.escalateTo} onChange={(e) => setV({ ...v, escalateTo: e.target.value })} />
+        </label>
+      </div>
       <div className="flex flex-wrap gap-2 text-xs items-center">
         실행 시각(월~금):
         {(["morning", "midday", "evening"] as const).map((k) => (
@@ -159,7 +173,7 @@ export function SettingsForm({ initial }: { initial: SettingsView }) {
         type="button"
         className={btn.primary}
         disabled={pending}
-        onClick={() => run(() => followupSettingsAction({ vendors: Object.fromEntries(v.vendors.map((x) => [x.key, { to: x.to, greet: x.greet }])), sites: v.sites, sign: v.sign, senderIntro: v.senderIntro, alertTo: v.alertTo, times: v.times }))}
+        onClick={() => run(() => followupSettingsAction({ vendors: Object.fromEntries(v.vendors.map((x) => [x.key, { to: x.to, greet: x.greet }])), sites: v.sites, sign: v.sign, senderIntro: v.senderIntro, alertTo: v.alertTo, times: v.times, escalateDays: v.escalateDays, escalateTo: v.escalateTo, weekly: v.weekly }))}
       >
         저장
       </button>

@@ -2,9 +2,10 @@ import { and, desc, eq } from "drizzle-orm";
 import type { User } from "@/lib/domain/types";
 import { getDb, schema } from "@/lib/db/client";
 import { collectAll } from "@/lib/followup/collect";
-import { evening, eveningCard, loadState, midday, middayCard, morning, morningCard, openIssues, type Draft, type FollowupConfig, type FollowupState, type MailOutcome, type Reply, type Source, type VendorMailStatus } from "@/lib/followup/engine";
+import { evening, eveningCard, loadState, midday, middayCard, morning, morningCard, openIssues, overdueIssues, overdueLines, weeklyCard, weeklySummary, askSummary, issueAge, type Draft, type FollowupConfig, type FollowupState, type MailOutcome, type Reply, type Source, type VendorMailStatus } from "@/lib/followup/engine";
 import { mailPort, type MailMessage, type MailPort } from "@/lib/followup/mail";
 import { periodDefault, weekdayMon0 } from "@/lib/followup/rules";
+import { deliver as notifyDeliver } from "@/lib/notify/notifier";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/util/errors";
 import { newId } from "@/lib/util/random";
 import { nowIso } from "@/lib/util/time";
@@ -25,6 +26,11 @@ export interface FollowupSettings extends FollowupConfig {
   times: Record<Stage, string>; // "HH:MM" 한국시간
   /** Teams 게시 실패 때 대체 보고 받을 주소(본인) */
   alertTo: string;
+  /** 미조치(조치완료·종결 아님) N일 이상이면 14시에 묶어서 알림. 받는 사람: Teams 개인(회사 메일 주소) 또는 메일. */
+  escalateDays: number;
+  escalateTo: { channel: "TEAMS" | "EMAIL"; address: string }[];
+  /** 금요일 16시 주간 정리 카드 */
+  weekly: boolean;
 }
 
 /** 로봇 표기(robot_ops.py ROWS, 2026-11-25). 연락처·인사말·서명은 저장소에 두지 않는다(DB 설정). */
@@ -32,6 +38,9 @@ export const DEFAULT_SETTINGS: FollowupSettings = {
   mode: "off",
   times: { morning: "06:51", midday: "13:51", evening: "15:51" },
   alertTo: "",
+  escalateDays: 3,
+  escalateTo: [],
+  weekly: true,
   vendors: {
     bib: { name: "라이노스(BIB)", to: [], greet: "", label: "포항 체인지업그라운드 J40" },
     cz: { name: "클린텍(세노봇)", to: [], greet: "", label: "포스코센터 주차장 L4" },
@@ -235,6 +244,12 @@ export async function runFollowupStage(stage: Stage, opts: { today?: string; mod
         const inReplyTo = d.reply_thread_id && port ? await lastMessageId(port, d.reply_thread_id, th?.message_id) : null;
         const o = await deliver(port, mode, { vendor: d.vendor, to: d.to, subject: d.subject, body: d.body, threadId: d.reply_thread_id, inReplyTo });
         outcomes.push(o);
+        if (d.kind === "vendor" && (o.sent || o.url)) {
+          for (const id of d.issue_ids) {
+            const iss = state.issues.find((i) => i.id === id);
+            if (iss) iss.asks = [...(iss.asks ?? []), { date: today, kind: iss.created === today ? "문의" : "재발생 문의", how: mode === "send" ? "send" : "draft" }];
+          }
+        }
         if (d.kind === "vendor" && (o.sent || o.url) && o.messageId) state.threads[d.vendor as Source] = { thread_id: o.threadId ?? th?.thread_id ?? "", subject: d.subject.replace(/^(Re:\s*)+/i, ""), message_id: o.messageId };
       }
       const cardJson = morningCard(m.report, m.drafts, state, outcomes, s);
@@ -251,10 +266,23 @@ export async function runFollowupStage(stage: Stage, opts: { today?: string; mod
         const o = await deliver(port, mode, { vendor: rm.vendor, to: rm.to, subject: rm.subject, body: rm.body, threadId: rm.thread_id, inReplyTo });
         outcomes.push(o);
         if ((o.sent || o.url) && o.messageId && state.threads[rm.vendor]) state.threads[rm.vendor]!.message_id = o.messageId;
+        if (o.sent || o.url) for (const id of rm.issue_ids) {
+          const iss = state.issues.find((i) => i.id === id);
+          if (iss) iss.asks = [...(iss.asks ?? []), { date: today, kind: "재문의", how: mode === "send" ? "send" : "draft" }];
+        }
+      }
+      for (const v of mid.vendors.filter((x) => x.replied)) for (const i of openIssues(state, v.vendor)) if (i.status === "회신 받음" && !i.replied_on) i.replied_on = today;
+      const overdue = overdueIssues(state, today, s.escalateDays);
+      let escalated = "";
+      if (live && overdue.length && s.escalateTo.length) {
+        const base = (process.env.APP_BASE_URL || "").replace(/\/$/, "");
+        const msg = { subject: `[오류 후속조치] 미조치 ${s.escalateDays}일 이상 ${overdue.length}건`, title: `로봇사 미조치 ${s.escalateDays}일 이상 ${overdue.length}건`, lines: overdueLines(overdue, today), url: `${base}/followup`, tone: "attention" as const };
+        const res = await Promise.all(s.escalateTo.map((r) => notifyDeliver(r, msg).catch((e) => ({ status: "FAILED", reason: (e as Error).message }))));
+        escalated = ` · 미조치 ${overdue.length}건 알림 ${res.filter((x) => x.status !== "FAILED").length}/${res.length}`;
       }
       const cardJson = middayCard(state, s, today, mid, outcomes);
       const posted = live ? await postTeams(cardJson, port, s, "14:00 중간 경과") : "모의(게시 안 함)";
-      r = { ok: true, message: `재문의 ${mid.reminders.length}건 · 로봇사 미발송 ${mid.unsent.length}건 · ${posted}${live && !port ? " · Gmail 미연결(확인 생략)" : ""}`, output: { mail, mid, outcomes, card: cardJson } };
+      r = { ok: true, message: `재문의 ${mid.reminders.length}건 · 로봇사 미발송 ${mid.unsent.length}건 · ${posted}${escalated}${live && !port ? " · Gmail 미연결(확인 생략)" : ""}`, output: { mail, mid, outcomes, card: cardJson, overdue: overdue.map((i) => i.id) } };
     } else {
       if (live && port) await checkVendorMail(port, s, state).catch(() => ({})); // 회신 원문 최신화(화면 표시용)
       const replies = await todaysReplies(today);
@@ -265,7 +293,14 @@ export async function runFollowupStage(stage: Stage, opts: { today?: string; mod
         for (const d of ev.sdrafts) if (live) outcomes.push(await deliver(port, mode, { vendor: d.vendor, to: d.to, subject: d.subject, body: d.body }));
         const cardJson = eveningCard(ev.body, ev.sdrafts, outcomes, s);
         const posted = live ? await postTeams(cardJson, port, s, `${ev.report.period} 조치사항`) : "모의(게시 안 함)";
-        r = { ok: true, message: `회신 반영 ${ev.done.length}건 · 미처리 ${openIssues(state).filter((i) => i.status !== "조치완료").length}건 · 현장 메일 ${ev.sdrafts.length}건 · ${posted}`, output: { done: ev.done, sdrafts: ev.sdrafts.map(stripBody), outcomes, card: cardJson } };
+        // 금요일: 주간 정리 카드(별도 게시)
+        let weekly: unknown = null;
+        let weeklyMsg = "";
+        if (s.weekly && weekdayMon0(today) === 4) {
+          weekly = weeklyCard(weeklySummary(state, today), s, today);
+          weeklyMsg = ` · 주간 정리 ${live ? await postTeams(weekly, port, s, "주간 정리") : "모의"}`;
+        }
+        r = { ok: true, message: `회신 반영 ${ev.done.length}건 · 미처리 ${openIssues(state).filter((i) => i.status !== "조치완료").length}건 · 현장 메일 ${ev.sdrafts.length}건 · ${posted}${weeklyMsg}`, output: { done: ev.done, sdrafts: ev.sdrafts.map(stripBody), outcomes, card: cardJson, weekly } };
       }
     }
   } catch (e) {
@@ -379,7 +414,8 @@ export async function getFollowupView(user: User, today = kstToday()) {
     gmail: !!mailPort(),
     teams: !!process.env.FOLLOWUP_TEAMS_WEBHOOK,
     accounts: { bib: !!(process.env.FOLLOWUP_BIB_USER && process.env.FOLLOWUP_BIB_PW_ENC), cz: !!(process.env.FOLLOWUP_CZ_USER && process.env.FOLLOWUP_CZ_PW) },
-    open: openIssues(state).sort((a, b) => a.id.localeCompare(b.id)),
+    open: openIssues(state).sort((a, b) => a.id.localeCompare(b.id)).map((i) => ({ ...i, ask: askSummary(i), age: issueAge(i, today), overdue: i.status !== "조치완료" && issueAge(i, today) >= settings.escalateDays })),
+    escalateDays: settings.escalateDays,
     recentClosed: state.issues.filter((i) => i.status === "종결").sort((a, b) => (b.closed_on ?? "").localeCompare(a.closed_on ?? "")).slice(0, 10),
     runs: runs.map((r) => ({ id: r.id, date: r.date, stage: r.stage, mode: r.mode, ok: r.ok, message: r.message, createdAt: r.createdAt, markdown: (r.output as { markdown?: string } | null)?.markdown ?? null, drafts: ((r.output as { drafts?: Draft[]; sdrafts?: Draft[] } | null)?.drafts ?? (r.output as { sdrafts?: Draft[] } | null)?.sdrafts ?? []).map((d) => ({ kind: d.kind, vendor: d.vendor_name, subject: d.subject, body: d.body })) })),
     replies,
@@ -398,6 +434,10 @@ export interface FollowupSettingsInput {
   senderIntro: string;
   alertTo: string;
   times: Record<Stage, string>;
+  escalateDays?: number;
+  /** 한 줄에 하나: 회사 메일 주소(Teams 개인 알림) 또는 「메일:주소」 */
+  escalateTo?: string;
+  weekly?: boolean;
 }
 const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 const splitMails = (s: string) => s.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
@@ -428,7 +468,16 @@ export async function saveFollowupSettings(user: User, input: FollowupSettingsIn
   if (alertTo && !EMAIL_RE.test(alertTo)) throw new ValidationError("대체 보고 주소 형식 오류");
   for (const [k, v] of Object.entries(input.times)) if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new ValidationError(`${k} 시각은 HH:MM`);
   const stored = (await readStore<Partial<FollowupSettings>>("config")) ?? {};
-  await writeStore("config", { ...stored, vendors, siteContacts, sign: input.sign.trim().slice(0, 100), senderIntro: input.senderIntro.trim().slice(0, 60), alertTo, times: input.times });
+  const escalateTo: FollowupSettings["escalateTo"] = [];
+  for (const line of (input.escalateTo ?? "").split(/\n+/).map((x) => x.trim()).filter(Boolean)) {
+    const mail = /^메일\s*:\s*(.+)$/.exec(line);
+    const address = (mail ? mail[1] : line).trim();
+    if (!EMAIL_RE.test(address)) throw new ValidationError(`미조치 알림 받는 사람 형식 오류: ${line}`);
+    escalateTo.push({ channel: mail ? "EMAIL" : "TEAMS", address });
+  }
+  const escalateDays = Math.round(Number(input.escalateDays ?? cur.escalateDays));
+  if (!(escalateDays >= 1 && escalateDays <= 30)) throw new ValidationError("미조치 알림 기준일은 1~30일");
+  await writeStore("config", { ...stored, vendors, siteContacts, sign: input.sign.trim().slice(0, 100), senderIntro: input.senderIntro.trim().slice(0, 60), alertTo, times: input.times, escalateDays, escalateTo, weekly: input.weekly ?? cur.weekly });
   await audit(user, { siteId: null, robotId: null, action: "FOLLOWUP:SETTINGS", params: { vendors: Object.keys(vendors), sites: Object.keys(siteContacts) }, result: "OK", detail: null, vendorTraceId: null });
 }
 
@@ -436,5 +485,5 @@ export async function saveFollowupSettings(user: User, input: FollowupSettingsIn
 export async function getFollowupSettingsView(user: User) {
   assertHq(user);
   const s = await getFollowupSettings();
-  return { vendors: Object.entries(s.vendors).map(([k, v]) => ({ key: k, name: v.name, to: v.to.join(", "), greet: v.greet, label: v.label })), sites: Object.values(s.siteContacts).map((c) => ({ name: c.name, key: c.key, to: c.to.join(", "), greet: c.greet })), siteNames: [...new Set(s.rows.map((r) => r[0]))], sign: s.sign, senderIntro: s.senderIntro, alertTo: s.alertTo, times: s.times };
+  return { vendors: Object.entries(s.vendors).map(([k, v]) => ({ key: k, name: v.name, to: v.to.join(", "), greet: v.greet, label: v.label })), sites: Object.values(s.siteContacts).map((c) => ({ name: c.name, key: c.key, to: c.to.join(", "), greet: c.greet })), siteNames: [...new Set(s.rows.map((r) => r[0]))], sign: s.sign, senderIntro: s.senderIntro, alertTo: s.alertTo, times: s.times, escalateDays: s.escalateDays, escalateTo: s.escalateTo.map((r) => (r.channel === "EMAIL" ? `메일:${r.address}` : r.address)).join("\n"), weekly: s.weekly };
 }

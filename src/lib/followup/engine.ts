@@ -53,6 +53,10 @@ export interface Issue {
   cause?: string;
   done_on?: string;
   closed_on?: string;
+  /** 제조사 AS 요청 이력(서버 이관 후): 문의·재발생 문의·재문의 날짜와 방식. */
+  asks?: { date: string; kind: "문의" | "재발생 문의" | "재문의"; how: "send" | "draft" }[];
+  /** 로봇사 회신을 처음 확인한 날(14·16시 Gmail 확인). */
+  replied_on?: string;
 }
 export interface Row {
   site: string;
@@ -434,7 +438,7 @@ export function parseFirst(period: string, today: string): string | null {
   const d = `${y}-${m[1]}-${m[2]}`;
   return d <= today ? d : `${y - 1}-${m[1]}-${m[2]}`;
 }
-const daysBetween = (a: string, b: string) => Math.round((new Date(`${b}T00:00:00Z`).getTime() - new Date(`${a}T00:00:00Z`).getTime()) / 86400_000);
+export const daysBetween = (a: string, b: string) => Math.round((new Date(`${b}T00:00:00Z`).getTime() - new Date(`${a}T00:00:00Z`).getTime()) / 86400_000);
 
 export function middayCard(state: FollowupState, cfg: FollowupConfig, today: string, mid: ReturnType<typeof midday>, outcomes: MailOutcome[]) {
   const rep = state.reports[today];
@@ -519,4 +523,79 @@ export function eveningCard(body: Block[], sdrafts: Draft[], outcomes: MailOutco
     }
   }
   return card(b, actions);
+}
+
+// ------------------------------------------------------------------ 보강(서버 이관 후, docs/26 W9-8)
+/** 이슈 경과일(처음 발생 기간의 첫날 기준). */
+export function issueAge(i: Issue, today: string): number {
+  const first = parseFirst(i.first, today);
+  return first ? daysBetween(first, today) : 0;
+}
+
+/** 미조치 N일 이상(조치완료·종결 아님) — 담당자·상급자 알림용 한 묶음. */
+export function overdueIssues(state: FollowupState, today: string, days: number): Issue[] {
+  return openIssues(state)
+    .filter((i) => i.status !== "조치완료" && issueAge(i, today) >= days)
+    .sort((a, b) => issueAge(b, today) - issueAge(a, today) || a.id.localeCompare(b.id));
+}
+export function overdueLines(list: Issue[], today: string): string[] {
+  return list.map((i) => `[${i.id}] ${i.site} ${where(i)} — ${i.title} · ${i.status} · ${issueAge(i, today)}일째` + ((i.asks?.filter((a) => a.kind === "재문의").length ?? 0) ? ` · 재문의 ${i.asks!.filter((a) => a.kind === "재문의").length}회` : ""));
+}
+
+/** AS 요청 이력 한 줄(화면·주간 정리). */
+export function askSummary(i: Issue): string {
+  const a = i.asks ?? [];
+  const md = (d: string) => `${d.slice(5, 7)}/${d.slice(8, 10)}`;
+  const first = a.find((x) => x.kind !== "재문의");
+  const re = a.filter((x) => x.kind === "재문의").length;
+  return [first ? `문의 ${md(first.date)}` : i.sent_at ? `문의 ${md(i.sent_at)}` : "문의 전", re ? `재문의 ${re}회` : "", i.replied_on ? `회신 ${md(i.replied_on)}` : i.reply_at ? `회신 ${i.reply_at}` : "회신 없음"].filter(Boolean).join(" · ");
+}
+
+/** 주간 정리(금요일 16시): 이번 주 월~오늘. */
+export function weeklySummary(state: FollowupState, today: string) {
+  const wd = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+  const monday = new Date(new Date(`${today}T00:00:00Z`).getTime() - wd * 86400_000).toISOString().slice(0, 10);
+  const inWeek = (d?: string) => !!d && monday <= d && d <= today;
+  const created = state.issues.filter((i) => inWeek(i.created));
+  const closed = state.issues.filter((i) => inWeek(i.closed_on));
+  const open = openIssues(state);
+  const vendors = [...new Set([...created, ...closed, ...open].map((i) => i.vendor))].sort();
+  const rows = vendors.map((v) => {
+    const c = closed.filter((i) => i.vendor === v);
+    const spans = c.map((i) => daysBetween(i.created, i.closed_on!)).filter((n) => n >= 0);
+    return {
+      vendor: v,
+      created: created.filter((i) => i.vendor === v).length,
+      closed: c.length,
+      open: open.filter((i) => i.vendor === v).length,
+      avgDays: spans.length ? Math.round((spans.reduce((s, n) => s + n, 0) / spans.length) * 10) / 10 : null,
+      reasks: [...created, ...open].filter((i) => i.vendor === v).reduce((s, i) => s + (i.asks?.filter((a) => a.kind === "재문의" && inWeek(a.date)).length ?? 0), 0),
+    };
+  });
+  const recurring = [...new Map([...created, ...open].filter((i) => i.count >= 2).map((i) => [i.id, i])).values()].sort((a, b) => b.count - a.count).slice(0, 8);
+  const period = `${monday.slice(5, 7)}/${monday.slice(8, 10)}~${today.slice(5, 7)}/${today.slice(8, 10)}`;
+  return { period, monday, created, closed, open, rows, recurring };
+}
+
+export function weeklyCard(w: ReturnType<typeof weeklySummary>, cfg: FollowupConfig, today: string) {
+  const name = (v: string) => cfg.vendors[v as Source]?.name ?? v;
+  const body: Block[] = [
+    tb(`📊 ${w.period} 바닥청소로봇 주간 정리`, { size: "Large", weight: "Bolder" }),
+    tb(`신규 ${w.created.length}건 · 종결 ${w.closed.length}건 · 미처리 ${w.open.length}건`, { weight: "Bolder" }),
+  ];
+  if (w.rows.length) {
+    const W = ["4", "2", "2", "2", "3", "2"];
+    body.push(rowCells(["로봇사", "신규", "종결", "미처리", "평균 처리일", "재문의"], W, true));
+    for (const r of w.rows) body.push(rowCells([name(r.vendor), String(r.created), String(r.closed), String(r.open), r.avgDays === null ? "-" : `${r.avgDays}일`, String(r.reasks)], W, false, [null, null, null, r.open ? "Attention" : null, null, r.reasks ? "Warning" : null]));
+  }
+  if (w.recurring.length) {
+    body.push(tb("🔁 반복 고장", { weight: "Bolder", spacing: "Large" }));
+    for (const i of w.recurring) body.push(tb(`• [${i.id}] ${i.site} ${where(i)} — ${i.title} (${i.count}일 발생, ${i.status})`, { size: "Small" }));
+  }
+  const old = w.open.filter((i) => i.status !== "조치완료").sort((a, b) => issueAge(b, today) - issueAge(a, today)).slice(0, 8);
+  if (old.length) {
+    body.push(tb("⏳ 오래된 미처리", { weight: "Bolder", spacing: "Large", color: "Attention" }));
+    for (const i of old) body.push(tb(`• [${i.id}] ${i.site} ${where(i)} — ${i.title} · ${issueAge(i, today)}일째 · ${askSummary(i)}`, { size: "Small" }));
+  }
+  return card(body);
 }

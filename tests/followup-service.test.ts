@@ -147,4 +147,34 @@ describe("후속조치 서비스", () => {
     expect(await followupTick(new Date("2026-12-05T04:52:00Z"))).toBeNull(); // 토요일
     await expect(saveFollowupReply(await user("u-site-a"), { issueId: "1201-01", status: "조치완료" })).rejects.toThrow(/본사 관리자/);
   });
+
+  it("보강: AS 요청 이력(문의·재문의·회신일), 미조치 N일 알림(14시), 금요일 주간 정리", async () => {
+    const hq = await user("u-hq");
+    await importFollowup("config", { escalateDays: 1, escalateTo: [{ channel: "TEAMS", address: "boss@example.invalid" }] });
+    await setFollowupMode(hq, "send");
+    await runFollowupStage("morning", { today: "2026-12-01" });
+    await runFollowupStage("midday", { today: "2026-12-01" }); // 미회신 → 재문의
+    let i = (await getFollowupState()).issues[0];
+    expect(i.asks?.map((a) => a.kind)).toEqual(["문의", "재문의"]);
+    // 이틀 뒤(12/03) 14시: 11/30 발생 → 3일째 ≥ 1일 → 알림
+    const mid = await runFollowupStage("midday", { today: "2026-12-03" });
+    expect(mid.message).toMatch(/미조치 1건 알림 1\/1/);
+    expect((mid.output as { overdue: string[] }).overdue).toEqual(["1201-01"]);
+    // 회신 도착 → 회신일
+    const st = await getFollowupState();
+    mail.extra.push({ messageId: "<r9@v>", threadId: st.threads.pudu!.thread_id, from: "kim@vendor-p.invalid", to: [ME], subject: "Re: x", date: "2026-12-04T05:00:00.000Z", sentByMe: false, text: "확인 중" });
+    await runFollowupStage("midday", { today: "2026-12-04" });
+    i = (await getFollowupState()).issues[0];
+    expect(i).toMatchObject({ status: "회신 받음", replied_on: "2026-12-04" });
+    // 금요일(12/04) 16시: 처리 결과 + 주간 정리 카드 2장
+    await runFollowupStage("morning", { today: "2026-12-04" });
+    posted = [];
+    const ev = await runFollowupStage("evening", { today: "2026-12-04" });
+    expect(ev.message).toContain("주간 정리 Teams 게시");
+    expect(posted).toHaveLength(2);
+    expect(JSON.stringify(posted[1])).toContain("주간 정리");
+    const v = await getFollowupView(hq, "2026-12-04");
+    expect(v.open[0]).toMatchObject({ overdue: true });
+    expect(v.open[0].ask).toContain("재문의");
+  });
 });
