@@ -183,6 +183,8 @@ export interface IncidentView {
   dismissedAt: string | null;
   dismissReason: string | null;
   revertLabel: string | null;
+  /** 조치 사진(상세에서만). url 은 /api/app/incidents/photos/{id} — Bearer 로 받는다 */
+  photos?: { id: string; caption: string; internal: boolean; createdAt: string; url: string }[];
 }
 export interface RobotDetail {
   robot: RobotView;
