@@ -2,7 +2,8 @@ import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db/client";
 import { getNotificationSetting, loadSettings, type DbLike } from "@/lib/db/repo";
 import { KAKAO_USER_PREFIX, notifyRecipients } from "@/lib/notify/notifier";
-import type { NotificationRecipient } from "@/lib/domain/types";
+import type { NotificationRecipient, Vendor } from "@/lib/domain/types";
+import { vendorMode } from "@/lib/vendors";
 import { formatDateTime, nowIso } from "@/lib/util/time";
 
 /**
@@ -156,13 +157,25 @@ export async function notifyConsumables(now: string = nowIso(), db: DbLike = get
  * lastReceivedAt 은 제조사 서버가 응답한 시각이라 로봇이 꺼져 있어도(오프라인) 갱신된다 → 멈췄다면 로봇 고장이 아니라
  * 키·권한·제조사 서버 등 연동 문제다(2026-12-08 CENOBOT 키에서 우리 장비가 빠진 사고를 14시간 뒤에야 안 것이 계기).
  * 같은 끊김은 refId `loss|로봇|끊기기 전 마지막 수신` 으로 한 번만, 복구는 `recover|…` 로 한 번만. 고객 계정에는 보내지 않는다(내부 연동 정보).
- * 처음 수신 전(lastReceivedAt 없음) 로봇은 대상이 아니다.
+ * 처음 수신 전(lastReceivedAt 없음) 로봇, 워커가 지금 폴링하지 않는 제조사(연동을 일부러 끈 경우 등)의 로봇은 대상이 아니다.
+ * 수신 시간대 밖이라 아무에게도 못 보냈으면 기록하지 않고 다음 주기에 다시 본다(새벽 끊김이 아침에 전달되도록).
  */
 export const DATA_LOSS_MIN_MINUTES = 10;
 const DATA_LOSS_RECOVERY_LOOKBACK_DAYS = 7;
 const lossRef = (robotId: string, last: string) => `loss|${robotId}|${last}`;
 
-export async function notifyDataLoss(now: string = nowIso(), db: DbLike = getDb()): Promise<{ lost: number; recovered: number }> {
+/** 워커가 지금 상태를 폴링하는 제조사(worker/main.ts 의 켜짐 조건과 같다). 운영의 CENOBOT mock 은 DB 에 적재하지 않으므로 제외. */
+export function polledVendors(): Vendor[] {
+  const out: Vendor[] = [];
+  if (vendorMode("PUDU") === "live") out.push("PUDU");
+  if (vendorMode("BIB") === "live") out.push("BIB");
+  const cz = vendorMode("CENOBOTS");
+  if (cz === "live" || (cz === "mock" && process.env.APP_ENV !== "production")) out.push("CENOBOTS");
+  return out;
+}
+
+export async function notifyDataLoss(now: string = nowIso(), db: DbLike = getDb(), vendors: Vendor[] = polledVendors()): Promise<{ lost: number; recovered: number }> {
+  if (vendors.length === 0) return { lost: 0, recovered: 0 };
   const thresholdMin = Math.max((await loadSettings(db)).staleThresholdMinutes, DATA_LOSS_MIN_MINUTES);
   const cutoff = new Date(new Date(now).getTime() - thresholdMin * 60_000).toISOString();
   const rows = await db
@@ -170,7 +183,7 @@ export async function notifyDataLoss(now: string = nowIso(), db: DbLike = getDb(
     .from(schema.robots)
     .innerJoin(schema.sites, eq(schema.sites.id, schema.robots.siteId))
     .innerJoin(schema.robotStatus, eq(schema.robotStatus.robotId, schema.robots.id))
-    .where(and(eq(schema.robots.active, true), isNull(schema.sites.retiredAt), sql`${schema.robots.vendorMeta}->>'source' = 'api'`));
+    .where(and(eq(schema.robots.active, true), isNull(schema.sites.retiredAt), inArray(schema.robots.vendor, vendors), sql`${schema.robots.vendorMeta}->>'source' = 'api'`));
   const byId = new Map(rows.map((x) => [x.r.id, x]));
 
   // 고객 계정(이메일·user:아이디)에는 보내지 않는다
@@ -182,6 +195,8 @@ export async function notifyDataLoss(now: string = nowIso(), db: DbLike = getDb(
     const site = rows.find((x) => x.site.id === siteId)!.site;
     const setting = await getNotificationSetting(siteId, db);
     const logs = await notifyRecipients(setting, siteId, now, site.timezone, { kind: "DATA_LOSS", label, refId: refs[0], extraSuppress: notCustomer }, async () => ({ subject: subject.slice(0, 150), title, lines, url: `${base()}/sites/${encodeURIComponent(siteId)}` }));
+    // 보낼 수 있는 수신자가 시간대 밖이라 아무에게도 못 보냈으면 기록하지 않는다 → 시간대 안에 들어오면 그때 보낸다
+    if (logs.length && logs.every((l) => l.status === "SUPPRESSED") && logs.some((l) => l.reason?.includes("수신 시간대"))) return false;
     // 묶음의 나머지 로봇(또는 수신자가 없을 때 전부)은 '통보함' 표시만 남겨 같은 끊김을 다시 보지 않는다
     const markers = (logs.length ? refs.slice(1) : refs).map((refId) => ({ id: `ntf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, at: now, channel: "EMAIL" as const, recipient: "-", status: "SUPPRESSED" as const, reason: `${label} — ${logs.length ? "같은 사업장 묶음 통보에 포함" : "억제: 수신자 없음"}`, kind: "DATA_LOSS" as const, refId, incidentId: null }));
     const all = [...logs.map((l) => ({ ...l, incidentId: null })), ...markers];
