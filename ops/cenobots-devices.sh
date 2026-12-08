@@ -34,6 +34,17 @@ docker compose exec -T -e ALLOW_FILE="$ALLOW_FILE" worker npx tsx -e '
       t && t.taskStatus ? "· 작업 " + t.taskStatus + (t.taskProgress != null ? " " + t.taskProgress + "%" : "") : "",
       "· 로봇 시각", s.vehicleTime ?? "-");
   }
+  // 목록에 없는 우리 장비: Open ID 로 상태를 직접 조회해 본다 + 관제 DB 의 마지막 수신 시각
+  const seen = new Set(devs.flatMap((d) => [d.deviceOpenId, d.licensePlate]));
+  const st2 = await getDb().select({ id: schema.robotStatus.robotId, last: schema.robotStatus.lastReceivedAt, online: schema.robotStatus.online }).from(schema.robotStatus);
+  const lastOf = new Map(st2.map((x) => [x.id, x]));
+  for (const r of rows) {
+    const m = r.meta || {}; const oid = m.deviceOpenId;
+    if (!oid || seen.has(oid)) continue;
+    const s = await st({ deviceOpenId: oid });
+    const l = lastOf.get(r.id);
+    console.log("PUBLIC: [우리·목록에 없음]", r.id, m.licensePlate ?? "-", "openId=" + oid, "· 직접 조회", s.error ? "실패 — " + s.error : (s.online ? "온라인" : "오프라인") + " 배터리 " + (s.soc ?? "-") + "%", "· 관제 DB 마지막 수신", l?.last ?? "-");
+  }
   let on = 0, off = 0, fail = 0;
   for (const d of others.slice(0, 200)) { const s = await st(d); if (s.error) fail++; else if (s.online) on++; else off++; }
   console.log("PUBLIC: [다른 고객사] 온라인", on + "대 · 오프라인", off + "대" + (fail ? " · 조회 실패 " + fail + "대" : "") + (others.length > 200 ? " (앞 200대만 확인)" : ""));
