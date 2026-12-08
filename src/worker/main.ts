@@ -19,7 +19,7 @@ import { vendorModes } from "@/lib/vendors";
 import { purgeOldVendorEvents, writeHeartbeat } from "@/lib/ops/heartbeat";
 import { autoCreateScheduledDrafts } from "@/lib/services/reports";
 import { escalateOverdueIncidents } from "@/lib/services/incidents";
-import { notifyConsumables, notifyMissedRuns, notifyNoActivity } from "@/lib/services/alerts";
+import { notifyConsumables, notifyDataLoss, notifyMissedRuns, notifyNoActivity } from "@/lib/services/alerts";
 import { keepKakaoLinksAlive } from "@/lib/notify/kakao";
 import { channelModes } from "@/lib/notify/notifier";
 import { followupTick } from "@/lib/services/followup";
@@ -231,6 +231,16 @@ async function main() {
       const idle = await notifyNoActivity();
       const cons = await notifyConsumables();
       if (missed || idle || cons) log(`운영 알림: 미실행 ${missed}건 · 무실적 ${idle}건 · 소모품/점검 ${cons}건`);
+    }),
+  );
+  // 데이터 수신 끊김(2분, W3-12): 실제 연동 로봇의 마지막 수신이 운영 설정 「수신 지연 기준」을 넘으면 사업장별 1회 통보, 복구도 1회.
+  // 워커 시작 직후 5분은 건너뛴다(배포·재시작 동안 쌓인 지연을 첫 폴링 전에 끊김으로 오인하지 않도록).
+  const dataLossFrom = Date.now() + 5 * 60_000;
+  jobs.push(
+    loop("data-loss", 2 * 60_000, async () => {
+      if (Date.now() < dataLossFrom) return;
+      const r = await notifyDataLoss();
+      if (r.lost || r.recovered) log(`데이터 수신: 끊김 통보 ${r.lost}건 · 복구 통보 ${r.recovered}건`);
     }),
   );
   // 카카오톡 연결 유지(하루 1회): 만료가 가까운 리프레시 토큰 갱신

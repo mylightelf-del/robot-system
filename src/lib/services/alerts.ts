@@ -1,7 +1,8 @@
 import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db/client";
-import { getNotificationSetting, type DbLike } from "@/lib/db/repo";
-import { notifyRecipients } from "@/lib/notify/notifier";
+import { getNotificationSetting, loadSettings, type DbLike } from "@/lib/db/repo";
+import { KAKAO_USER_PREFIX, notifyRecipients } from "@/lib/notify/notifier";
+import type { NotificationRecipient } from "@/lib/domain/types";
 import { formatDateTime, nowIso } from "@/lib/util/time";
 
 /**
@@ -17,7 +18,7 @@ function base(): string {
   return (process.env.APP_BASE_URL || "").replace(/\/$/, "");
 }
 
-async function alreadyNotified(kind: "MISSED_RUN" | "NO_ACTIVITY" | "CONSUMABLE", refIds: string[], since: string | null, db: DbLike): Promise<Set<string>> {
+async function alreadyNotified(kind: "MISSED_RUN" | "NO_ACTIVITY" | "CONSUMABLE" | "DATA_LOSS", refIds: string[], since: string | null, db: DbLike): Promise<Set<string>> {
   if (refIds.length === 0) return new Set();
   const rows = await db
     .select({ refId: schema.notificationLogs.refId })
@@ -147,4 +148,109 @@ export async function notifyConsumables(now: string = nowIso(), db: DbLike = get
     await send(i.robotId, ref, `[청소로봇 점검 기한] ${rb.site.name} ${rb.r.name} — ${i.item}`, `[점검 기한 지남] ${rb.site.name} · ${rb.r.name}`, [`사업장: ${rb.site.name}`, `로봇: ${rb.r.name}`, `점검 항목: ${i.item}`, `기한: ${formatDateTime(i.dueAt, rb.site.timezone)}`, "안내: 점검을 마치면 Wide One 「점검」 화면에서 완료 처리하세요."]);
   }
   return sent;
+}
+
+/**
+ * 데이터 수신 끊김 통보(kind DATA_LOSS, W3-12): 실제 연동 로봇(vendorMeta.source = api, 사용 중)의 마지막 수신(lastReceivedAt)이
+ * 운영 설정 「수신 지연 기준」(staleThresholdMinutes)을 넘으면 사업장별로 묶어 한 번 통보하고, 다시 들어오면 복구를 한 번 통보한다.
+ * lastReceivedAt 은 제조사 서버가 응답한 시각이라 로봇이 꺼져 있어도(오프라인) 갱신된다 → 멈췄다면 로봇 고장이 아니라
+ * 키·권한·제조사 서버 등 연동 문제다(2026-12-08 CENOBOT 키에서 우리 장비가 빠진 사고를 14시간 뒤에야 안 것이 계기).
+ * 같은 끊김은 refId `loss|로봇|끊기기 전 마지막 수신` 으로 한 번만, 복구는 `recover|…` 로 한 번만. 고객 계정에는 보내지 않는다(내부 연동 정보).
+ * 처음 수신 전(lastReceivedAt 없음) 로봇은 대상이 아니다.
+ */
+export const DATA_LOSS_MIN_MINUTES = 10;
+const DATA_LOSS_RECOVERY_LOOKBACK_DAYS = 7;
+const lossRef = (robotId: string, last: string) => `loss|${robotId}|${last}`;
+
+export async function notifyDataLoss(now: string = nowIso(), db: DbLike = getDb()): Promise<{ lost: number; recovered: number }> {
+  const thresholdMin = Math.max((await loadSettings(db)).staleThresholdMinutes, DATA_LOSS_MIN_MINUTES);
+  const cutoff = new Date(new Date(now).getTime() - thresholdMin * 60_000).toISOString();
+  const rows = await db
+    .select({ r: schema.robots, site: schema.sites, last: schema.robotStatus.lastReceivedAt })
+    .from(schema.robots)
+    .innerJoin(schema.sites, eq(schema.sites.id, schema.robots.siteId))
+    .innerJoin(schema.robotStatus, eq(schema.robotStatus.robotId, schema.robots.id))
+    .where(and(eq(schema.robots.active, true), isNull(schema.sites.retiredAt), sql`${schema.robots.vendorMeta}->>'source' = 'api'`));
+  const byId = new Map(rows.map((x) => [x.r.id, x]));
+
+  // 고객 계정(이메일·user:아이디)에는 보내지 않는다
+  const customers = await db.select({ id: schema.users.id, email: schema.users.email }).from(schema.users).where(sql`${schema.users.role} like 'CUSTOMER%'`);
+  const customerAddr = new Set(customers.flatMap((u) => [u.email.toLowerCase(), `${KAKAO_USER_PREFIX}${u.id}`]));
+  const notCustomer = (r: Pick<NotificationRecipient, "address">) => (customerAddr.has(r.address.toLowerCase()) ? "고객 계정에는 내부 연동 알림을 보내지 않음" : null);
+
+  const sendGroup = async (siteId: string, refs: string[], label: string, subject: string, title: string, lines: string[]): Promise<boolean> => {
+    const site = rows.find((x) => x.site.id === siteId)!.site;
+    const setting = await getNotificationSetting(siteId, db);
+    const logs = await notifyRecipients(setting, siteId, now, site.timezone, { kind: "DATA_LOSS", label, refId: refs[0], extraSuppress: notCustomer }, async () => ({ subject: subject.slice(0, 150), title, lines, url: `${base()}/sites/${encodeURIComponent(siteId)}` }));
+    // 묶음의 나머지 로봇(또는 수신자가 없을 때 전부)은 '통보함' 표시만 남겨 같은 끊김을 다시 보지 않는다
+    const markers = (logs.length ? refs.slice(1) : refs).map((refId) => ({ id: `ntf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, at: now, channel: "EMAIL" as const, recipient: "-", status: "SUPPRESSED" as const, reason: `${label} — ${logs.length ? "같은 사업장 묶음 통보에 포함" : "억제: 수신자 없음"}`, kind: "DATA_LOSS" as const, refId, incidentId: null }));
+    const all = [...logs.map((l) => ({ ...l, incidentId: null })), ...markers];
+    if (all.length) await db.insert(schema.notificationLogs).values(all);
+    return logs.some((l) => l.status === "SENT" || l.status === "MOCK_SENT");
+  };
+  const ago = (iso: string) => {
+    const m = Math.round((new Date(now).getTime() - new Date(iso).getTime()) / 60_000);
+    return m < 120 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`;
+  };
+
+  // 1) 새로 끊긴 로봇
+  const lost = rows.filter((x) => x.last && x.last < cutoff);
+  const doneLoss = await alreadyNotified("DATA_LOSS", lost.map((x) => lossRef(x.r.id, x.last!)), null, db);
+  const fresh = lost.filter((x) => !doneLoss.has(lossRef(x.r.id, x.last!)));
+  let lostSent = 0;
+  for (const siteId of [...new Set(fresh.map((x) => x.site.id))]) {
+    const g = fresh.filter((x) => x.site.id === siteId);
+    const site = g[0].site;
+    const vendors = [...new Set(g.map((x) => x.r.vendor))].join("·");
+    const ok = await sendGroup(
+      siteId,
+      g.map((x) => lossRef(x.r.id, x.last!)),
+      "데이터 수신 끊김",
+      `[청소로봇 수신 끊김] ${site.name} — ${vendors} ${g.length}대 데이터가 ${thresholdMin}분 넘게 안 들어옴`,
+      `[데이터 수신 끊김] ${site.name} · ${vendors} ${g.length}대`,
+      [
+        `사업장: ${site.name}`,
+        ...g.map((x) => `로봇: ${x.r.name} (${x.r.vendor}) — 마지막 수신 ${formatDateTime(x.last!, site.timezone)} (${ago(x.last!)} 전)`),
+        `기준: 마지막 수신 뒤 ${thresholdMin}분(운영 설정 「수신 지연 기준」)`,
+        "안내: 로봇이 꺼진 것만으로는 생기지 않습니다(제조사 서버가 응답하면 오프라인이어도 수신됨). 제조사 API 키·권한·제조사 서버 장애를 확인하세요. 그동안 화면의 상태는 마지막 값이고 실적·장애가 들어오지 않습니다.",
+      ],
+    );
+    if (ok) lostSent += 1;
+  }
+
+  // 2) 복구: 최근 끊김 통보 중 지금 다시 들어오는 로봇
+  const since = new Date(new Date(now).getTime() - DATA_LOSS_RECOVERY_LOOKBACK_DAYS * 86400_000).toISOString();
+  const lossLogs = await db
+    .selectDistinct({ refId: schema.notificationLogs.refId })
+    .from(schema.notificationLogs)
+    .where(and(eq(schema.notificationLogs.kind, "DATA_LOSS"), gte(schema.notificationLogs.at, since), sql`${schema.notificationLogs.refId} like 'loss|%'`));
+  const lossRefs = lossLogs.map((l) => l.refId!).filter(Boolean);
+  const doneRec = await alreadyNotified("DATA_LOSS", lossRefs.map((r) => `recover|${r.slice(5)}`), null, db);
+  const back = lossRefs
+    .map((ref) => {
+      const [, robotId, lostAt] = ref.split("|");
+      const x = byId.get(robotId);
+      return x && x.last && x.last > lostAt && x.last >= cutoff && !doneRec.has(`recover|${robotId}|${lostAt}`) ? { x, lostAt } : null;
+    })
+    .filter((v): v is NonNullable<typeof v> => !!v);
+  let recSent = 0;
+  for (const siteId of [...new Set(back.map((b) => b.x.site.id))]) {
+    const g = back.filter((b) => b.x.site.id === siteId);
+    const site = g[0].x.site;
+    const vendors = [...new Set(g.map((b) => b.x.r.vendor))].join("·");
+    const ok = await sendGroup(
+      siteId,
+      g.map((b) => `recover|${b.x.r.id}|${b.lostAt}`),
+      "데이터 수신 복구",
+      `[청소로봇 수신 복구] ${site.name} — ${vendors} ${g.length}대 데이터가 다시 들어옴`,
+      `[데이터 수신 복구] ${site.name} · ${vendors} ${g.length}대`,
+      [
+        `사업장: ${site.name}`,
+        ...g.map((b) => `로봇: ${b.x.r.name} (${b.x.r.vendor}) — 끊김 ${formatDateTime(b.lostAt, site.timezone)} → 복구 ${formatDateTime(b.x.last!, site.timezone)}`),
+        "안내: 끊긴 동안의 작업 실적은 다음 동기화에서 최근 이력을 다시 읽어 채웁니다. 길게 끊겼다면 실적 화면에서 빠진 날이 없는지 확인하세요.",
+      ],
+    );
+    if (ok) recSent += 1;
+  }
+  return { lost: lostSent, recovered: recSent };
 }

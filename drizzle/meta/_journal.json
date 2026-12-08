@@ -190,6 +190,13 @@
       "when": 1796494318519,
       "tag": "0026_pm_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796728767398,
+      "tag": "0027_data_loss_kind",
+      "breakpoints": true
     }
   ]
 }

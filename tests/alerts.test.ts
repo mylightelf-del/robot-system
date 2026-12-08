@@ -1,8 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { setEmailSenderForTest, buildMime, type EmailAttachment } from "@/lib/notify/email";
 import { notifyRecipients } from "@/lib/notify/notifier";
-import { notifyMissedRuns, notifyNoActivity } from "@/lib/services/alerts";
+import { notifyDataLoss, notifyMissedRuns, notifyNoActivity } from "@/lib/services/alerts";
 import { addRecipient, updateNotificationThresholds, updateRecipient } from "@/lib/services/admin";
 import { mySubscriptions, subscribeMe, unsubscribeMe, updateMySubscription } from "@/lib/services/notify";
 import { confirmReport, createDraft, getReport, publishReport, submitForReview, updateComments } from "@/lib/services/reports";
@@ -112,6 +112,53 @@ describe("운영 알림(미실행·무실적)·보고서 발송·구독·KPI", (
     // 최근 실적이 생기면 통보 안 함
     await db().update(schema.actualRuns).set({ endedAt: nowIso() }).where(eq(schema.actualRuns.robotId, "PW-R-001"));
     expect(await notifyNoActivity(new Date(Date.now() + 30 * 3600_000).toISOString())).toBe(0); // 마지막 실적이 30시간 전(기준 48시간 안)
+  });
+
+  it("데이터 수신 끊김(W3-12): 실제 로봇만, 사업장별 묶음 1회, 고객·종류 제외 억제, 복구 1회, 새 끊김은 다시", async () => {
+    const hq = await user("u-hq");
+    await db().delete(schema.notificationRecipients);
+    await addRecipient(hq, "site-01", { channel: "EMAIL", address: "ops@example.com", minSeverity: "LOW", hoursFrom: "00:00", hoursTo: "23:59" });
+    await addRecipient(hq, "site-01", { channel: "EMAIL", address: "customer1@example.invalid", minSeverity: "LOW", hoursFrom: "00:00", hoursTo: "23:59" }); // 고객 계정
+    await addRecipient(hq, "site-01", { channel: "EMAIL", address: "incident-only@example.com", minSeverity: "LOW", hoursFrom: "00:00", hoursTo: "23:59", kinds: ["INCIDENT"] });
+    expect((await getNotificationSetting("site-01"))!.recipients[0].kinds).toContain("DATA_LOSS"); // 새 수신자는 기본으로 받음
+    const now = nowIso();
+    const ago = (min: number) => new Date(new Date(now).getTime() - min * 60_000).toISOString();
+    // 샘플 로봇(source 가 api 아님)은 마지막 수신이 오래돼도 대상 아님
+    await db().update(schema.robotStatus).set({ lastReceivedAt: ago(120) });
+    expect(await notifyDataLoss(now)).toEqual({ lost: 0, recovered: 0 });
+    // PW-R-001·002 를 실제 로봇으로: 001 은 30분 전, 002 는 40분 전 마지막 수신, 003 은 실제지만 방금 수신, 004 는 첫 수신 전
+    for (const id of ["PW-R-001", "PW-R-002", "PW-R-003", "PW-R-004"]) await db().update(schema.robots).set({ vendorMeta: { source: "api" } }).where(eq(schema.robots.id, id));
+    await db().update(schema.robotStatus).set({ lastReceivedAt: ago(30) }).where(eq(schema.robotStatus.robotId, "PW-R-001"));
+    await db().update(schema.robotStatus).set({ lastReceivedAt: ago(40) }).where(eq(schema.robotStatus.robotId, "PW-R-002"));
+    await db().update(schema.robotStatus).set({ lastReceivedAt: ago(1) }).where(eq(schema.robotStatus.robotId, "PW-R-003"));
+    await db().update(schema.robotStatus).set({ lastReceivedAt: null }).where(eq(schema.robotStatus.robotId, "PW-R-004"));
+    expect(await notifyDataLoss(now)).toEqual({ lost: 1, recovered: 0 }); // 두 대를 한 통으로
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe("ops@example.com"); // 고객 계정·INCIDENT 만 받는 수신자는 억제
+    expect(sent[0].subject).toContain("수신 끊김");
+    expect(sent[0].subject).toContain("2대");
+    expect(sent[0].text).toContain("로비 1호");
+    expect(sent[0].text).toContain("로비 2호");
+    expect(sent[0].text).not.toContain("식당가");
+    const logs = await db().select().from(schema.notificationLogs).where(eq(schema.notificationLogs.kind, "DATA_LOSS"));
+    expect(logs.find((l) => l.recipient === "customer1@example.invalid")?.reason).toContain("고객 계정");
+    expect(logs.find((l) => l.recipient === "incident-only@example.com")?.reason).toContain("받지 않음");
+    // 같은 끊김은 다시 보내지 않는다
+    expect(await notifyDataLoss(new Date(new Date(now).getTime() + 10 * 60_000).toISOString())).toEqual({ lost: 0, recovered: 0 });
+    expect(sent).toHaveLength(1);
+    // 001 만 다시 들어옴 → 복구 1통(001), 002 는 계속 끊김(다시 안 보냄)
+    const later = new Date(new Date(now).getTime() + 20 * 60_000).toISOString();
+    await db().update(schema.robotStatus).set({ lastReceivedAt: later }).where(inArray(schema.robotStatus.robotId, ["PW-R-001", "PW-R-003"])); // 003 은 계속 수신 중
+    expect(await notifyDataLoss(later)).toEqual({ lost: 0, recovered: 1 });
+    expect(sent.at(-1)?.subject).toContain("수신 복구");
+    expect(sent.at(-1)?.text).toContain("로비 1호");
+    expect(sent.at(-1)?.text).not.toContain("로비 2호");
+    expect(await notifyDataLoss(later)).toEqual({ lost: 0, recovered: 0 }); // 복구도 한 번
+    // 001 이 다시 끊기면(마지막 수신이 바뀌었으므로) 새 끊김으로 다시 통보
+    const muchLater = new Date(new Date(later).getTime() + 60 * 60_000).toISOString();
+    expect(await notifyDataLoss(muchLater)).toEqual({ lost: 1, recovered: 0 });
+    expect(sent.at(-1)?.text).toContain("로비 1호");
+    expect(sent).toHaveLength(3);
   });
 
   it("보고서 발송: 고객 공개 때 자동(PPT·Excel 첨부), 수동 재발송, 확정 전·고객 불가, 기록·감사", async () => {

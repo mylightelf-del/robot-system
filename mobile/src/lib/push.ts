@@ -65,5 +65,6 @@ export function routeForNotification(data: Record<string, unknown> | undefined):
   if ((kind === "INCIDENT" || kind === "ESCALATION") && refId) return `/incidents/${encodeURIComponent(refId)}`;
   if (kind === "REPORT" && refId) return `/reports/${encodeURIComponent(refId)}`;
   if (kind === "NO_ACTIVITY" && refId) return `/robots/${encodeURIComponent(refId)}`;
+  if (kind === "DATA_LOSS" && data?.siteId) return `/sites/${encodeURIComponent(String(data.siteId))}`;
   return "/notifications";
 }
