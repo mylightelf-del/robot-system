@@ -1,0 +1,31 @@
+# CENOBOT API 에서 지금 보이는 장비와 접속(online) 상태 — 조회 전용(장비 목록·상태 GET 만, DB·설정 변경 없음).
+# 공개 기록: 우리 허용 장비(CENOBOTS_ALLOWED_DEVICE_OPEN_IDS)만 번호판·상태를 찍고, 다른 고객사 장비는 대수만 센다.
+cd /opt/robot-system
+grep -q '^CENOBOTS_ACCESS_KEY=.\+' .env || { echo "PUBLIC: 키 없음(CENOBOTS_ACCESS_KEY)"; exit 1; }
+echo "PUBLIC: $(grep '^CENOBOTS_MODE=' .env || echo 'CENOBOTS_MODE=(없음)')"
+docker compose exec -T worker npx tsx -e '
+(async () => {
+  const { createCenobotsApi } = await import("./src/lib/vendors/cenobots/cenobotsAdapter");
+  const api = createCenobotsApi();
+  const devs = await api.listDevices();
+  const allow = (process.env.CENOBOTS_ALLOWED_DEVICE_OPEN_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const isMine = (d) => allow.includes(d.deviceOpenId) || allow.includes(d.licensePlate ?? "");
+  const mine = devs.filter(isMine), others = devs.filter((d) => !isMine(d));
+  console.log("PUBLIC: 접속 서버", api.host, "· API 에 보이는 장비", devs.length + "대(우리", mine.length + "대, 다른 고객사", others.length + "대)");
+  const st = async (d) => { try { return await api.status(d.deviceOpenId); } catch (e) { return { error: e.message }; } };
+  for (const d of mine) {
+    const s = await st(d);
+    if (s.error) { console.log("PUBLIC: [우리]", d.licensePlate ?? "-", "상태 조회 실패 —", s.error); continue; }
+    const t = s.missionTaskDetail;
+    const what = s.isEmergency ? "비상정지" : s.charging ? "충전 중" : s.running ? "작업 중" : "대기";
+    console.log("PUBLIC: [우리]", d.licensePlate ?? "-", "openId=" + d.deviceOpenId, "·", s.online ? "온라인" : "오프라인", "·", what,
+      "· 배터리", (s.soc ?? "-") + "%", "· 지도", s.currentMapName ?? "-",
+      t && t.taskStatus ? "· 작업 " + t.taskStatus + (t.taskProgress != null ? " " + t.taskProgress + "%" : "") : "",
+      "· 로봇 시각", s.vehicleTime ?? "-");
+  }
+  let on = 0, off = 0, fail = 0;
+  for (const d of others.slice(0, 200)) { const s = await st(d); if (s.error) fail++; else if (s.online) on++; else off++; }
+  console.log("PUBLIC: [다른 고객사] 온라인", on + "대 · 오프라인", off + "대" + (fail ? " · 조회 실패 " + fail + "대" : "") + (others.length > 200 ? " (앞 200대만 확인)" : ""));
+  process.exit(0);
+})().catch((e) => { console.log("PUBLIC: 오류", e.message); process.exit(1); });' 2>&1 | grep '^PUBLIC:'
+echo "결과: 완료"
