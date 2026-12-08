@@ -158,7 +158,7 @@ describe("후속조치 서비스", () => {
     expect(i.asks?.map((a) => a.kind)).toEqual(["문의", "재문의"]);
     // 이틀 뒤(12/03) 14시: 11/30 발생 → 3일째 ≥ 1일 → 알림
     const mid = await runFollowupStage("midday", { today: "2026-12-03" });
-    expect(mid.message).toMatch(/미조치 1건 알림 1\/1/);
+    expect(mid.message).toMatch(/미조치 1일\+ 1건 알림 1\/1/);
     expect((mid.output as { overdue: string[] }).overdue).toEqual(["1201-01"]);
     // 회신 도착 → 회신일
     const st = await getFollowupState();

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { followupCloseAction, followupModeAction, followupReplyAction, followupSettingsAction, followupShadowRunAction } from "@/app/actions";
+import { followupCloseAction, followupModeAction, followupReplyAction, followupShadowRunAction } from "@/app/actions";
 import { btn, ResultLine, useAction } from "./ActionButton";
 
 type Mode = "off" | "shadow" | "draft" | "send";
@@ -111,78 +111,3 @@ export function IssueRow({ issue }: { issue: { id: string; site: string; zone: s
   );
 }
 
-type SettingsView = { escalateDays: number; escalateTo: string; weekly: boolean; vendors: { key: string; name: string; to: string; greet: string; label: string }[]; sites: { name: string; key: string; to: string; greet: string }[]; siteNames: string[]; sign: string; senderIntro: string; alertTo: string; times: Record<"morning" | "midday" | "evening", string> };
-
-export function SettingsForm({ initial }: { initial: SettingsView }) {
-  const [v, setV] = useState(initial);
-  const { pending, result, run } = useAction();
-  const inp = "border rounded px-1.5 py-1 text-sm w-full";
-  const sites = [...v.sites, ...(v.sites.length < v.siteNames.length ? [{ name: "", key: "", to: "", greet: "" }] : [])];
-  return (
-    <div className="space-y-3 text-sm">
-      <div>
-        <div className="font-medium mb-1">로봇사(문의 메일)</div>
-        {v.vendors.map((x, i) => (
-          <div key={x.key} className="grid sm:grid-cols-[10rem_1fr_10rem] gap-1 mb-1 items-center">
-            <span className="text-xs">{x.name}</span>
-            <input className={inp} placeholder="받는 사람 메일(여럿은 쉼표)" value={x.to} onChange={(e) => setV({ ...v, vendors: v.vendors.map((y, j) => (j === i ? { ...y, to: e.target.value } : y)) })} />
-            <input className={inp} placeholder="인사말(예: ○○○ 님)" value={x.greet} onChange={(e) => setV({ ...v, vendors: v.vendors.map((y, j) => (j === i ? { ...y, greet: e.target.value } : y)) })} />
-          </div>
-        ))}
-      </div>
-      <div>
-        <div className="font-medium mb-1">현장 담당자(자기 현장 결과 메일)</div>
-        {sites.map((x, i) => (
-          <div key={i} className="grid sm:grid-cols-[10rem_1fr_10rem] gap-1 mb-1 items-center">
-            <select className={inp} value={x.name} onChange={(e) => setV({ ...v, sites: upd(v.sites, i, { ...x, name: e.target.value }) })}>
-              <option value="">(현장 선택 — 비우면 삭제)</option>
-              {v.siteNames.map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-            <input className={inp} placeholder="담당자 메일" value={x.to} onChange={(e) => setV({ ...v, sites: upd(v.sites, i, { ...x, to: e.target.value }) })} />
-            <input className={inp} placeholder="인사말(예: ○○○ 대리님)" value={x.greet} onChange={(e) => setV({ ...v, sites: upd(v.sites, i, { ...x, greet: e.target.value }) })} />
-          </div>
-        ))}
-      </div>
-      <div className="grid sm:grid-cols-3 gap-2">
-        <label className="text-xs">보내는 사람(인사말 「…입니다」 앞)<input className={inp} value={v.senderIntro} onChange={(e) => setV({ ...v, senderIntro: e.target.value })} /></label>
-        <label className="text-xs">서명<input className={inp} value={v.sign} onChange={(e) => setV({ ...v, sign: e.target.value })} /></label>
-        <label className="text-xs">Teams 실패 시 보고받을 메일<input className={inp} value={v.alertTo} onChange={(e) => setV({ ...v, alertTo: e.target.value })} /></label>
-      </div>
-      <div className="grid sm:grid-cols-[12rem_1fr] gap-2 items-start">
-        <label className="text-xs">
-          미조치 알림 기준(일)
-          <input className={inp} type="number" min={1} max={30} value={v.escalateDays} onChange={(e) => setV({ ...v, escalateDays: Number(e.target.value) })} />
-          <span className="flex items-center gap-1 mt-2">
-            <input type="checkbox" checked={v.weekly} onChange={(e) => setV({ ...v, weekly: e.target.checked })} /> 금요일 16시 주간 정리 게시
-          </span>
-        </label>
-        <label className="text-xs">
-          미조치 알림 받는 사람(한 줄에 한 명 — 회사 메일 주소면 Teams 개인 알림, 「메일:주소」면 메일)
-          <textarea className={inp} rows={3} value={v.escalateTo} onChange={(e) => setV({ ...v, escalateTo: e.target.value })} />
-        </label>
-      </div>
-      <div className="flex flex-wrap gap-2 text-xs items-center">
-        실행 시각(월~금):
-        {(["morning", "midday", "evening"] as const).map((k) => (
-          <input key={k} className="border rounded px-1 py-0.5 w-16" value={v.times[k]} onChange={(e) => setV({ ...v, times: { ...v.times, [k]: e.target.value } })} />
-        ))}
-      </div>
-      <button
-        type="button"
-        className={btn.primary}
-        disabled={pending}
-        onClick={() => run(() => followupSettingsAction({ vendors: Object.fromEntries(v.vendors.map((x) => [x.key, { to: x.to, greet: x.greet }])), sites: v.sites, sign: v.sign, senderIntro: v.senderIntro, alertTo: v.alertTo, times: v.times, escalateDays: v.escalateDays, escalateTo: v.escalateTo, weekly: v.weekly }))}
-      >
-        저장
-      </button>
-      <ResultLine result={result} />
-    </div>
-  );
-}
-function upd<T>(arr: T[], i: number, x: T): T[] {
-  const out = [...arr];
-  out[i] = x;
-  return out;
-}

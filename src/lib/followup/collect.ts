@@ -8,6 +8,7 @@
 import { getDb, schema } from "@/lib/db/client";
 import { incidentsPayload, robotsPayload, runsPayload } from "@/lib/api/v1";
 import type { Collected, FollowupConfig } from "./engine";
+import { getSecret } from "./secrets";
 import { kstMs, type BibAlarm, type BibTask, type CzMission } from "./rules";
 
 export type HttpJson = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>;
@@ -25,7 +26,7 @@ export function setFollowupHttpForTest(h: HttpJson | null): void {
 const jsonBody = (b: unknown) => ({ body: JSON.stringify(b), headers: { "content-type": "application/json" } });
 
 export async function fetchBib(start: string, end: string): Promise<{ tasks: BibTask[]; alarms: BibAlarm[] }> {
-  const user = process.env.FOLLOWUP_BIB_USER, pw = process.env.FOLLOWUP_BIB_PW_ENC;
+  const user = await getSecret("bibUser"), pw = await getSecret("bibPassword");
   if (!user || !pw) throw new Error("BIB 계정이 설정되지 않았습니다");
   const base = "https://cloud.bibrobotics.com/cloud";
   const b = "----robotops";
@@ -41,7 +42,7 @@ export async function fetchBib(start: string, end: string): Promise<{ tasks: Bib
 }
 
 export async function fetchCz(start: string, end: string, deviceIds: string[]): Promise<Record<string, CzMission[]>> {
-  const user = process.env.FOLLOWUP_CZ_USER, pw = process.env.FOLLOWUP_CZ_PW;
+  const user = await getSecret("czUser"), pw = await getSecret("czPassword");
   if (!user || !pw) throw new Error("CZ 계정이 설정되지 않았습니다");
   const r = (await http("https://operation-server-us.cz-robots.com/opt/v1/user/login", { method: "POST", ...jsonBody({ email: user, password: pw }) })) as { data?: { token?: string } };
   if (!r.data?.token) throw new Error("CZ 로그인 실패");
