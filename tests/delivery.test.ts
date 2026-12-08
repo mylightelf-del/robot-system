@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { AgentClient, AgentCommander } from "@/lib/delivery/agent";
 import { agentMockState, agentMockTransport, MOCK_DEVICE_ID, MOCK_ROBOT } from "@/lib/delivery/mock";
-import { callDeliveryRobot, checkStuckRobots, deleteDeliveryPreset, dispatchDelivery, getDeliveryHealth, getDeliveryStats, getDeliveryView, listDeliveryPresets, recordDeliverySync, saveDeliveryPreset, sendDeliveryPreset, ingestAgentNotify, processDeliveryEvents, saveDeliveryRecipients, sendDeliveryReminders, setDeliveryRobotSite, syncDeliveryCatalog, syncDeliveryState } from "@/lib/services/delivery";
+import { callDeliveryRobot, checkStuckRobots, closeStaleLegs, deliveryStatsRange, deleteDeliveryPreset, dispatchDelivery, getDeliveryHealth, getDeliveryStats, getDeliveryView, listDeliveryPresets, recordDeliverySync, saveDeliveryPreset, sendDeliveryPreset, ingestAgentNotify, processDeliveryEvents, saveDeliveryRecipients, sendDeliveryReminders, setDeliveryRobotSite, syncDeliveryCatalog, syncDeliveryState } from "@/lib/services/delivery";
 import { POST as notifyPOST } from "@/app/api/webhooks/pudu-agent/route";
 import { getDb, resetAndSeed, schema, user } from "./helpers";
 
@@ -245,6 +245,84 @@ describe("배송 도착 알림(모의 에이전트)", () => {
       expect(s.destinations.find((d) => d.destination === "2602")?.cancels).toBe(1);
       expect(s.daily.length).toBe(7);
       expect(s.hourly.reduce((a, b) => a + b, 0)).toBe(2);
+    });
+
+    it("주문 배송(OrderDelivery): 작업 상태만 와도 기록 — 도착 알림, 미수령 복귀(Fail)는 실패로, 옛 알림은 알리지 않음", async () => {
+      const hq = await user("u-hq");
+      await syncDeliveryCatalog(client());
+      await setDeliveryRobotSite(hq, "DR-MOCKFLASH01", "site-01");
+      await saveDeliveryRecipients(hq, { siteId: "site-01", destination: "10층", userIds: ["u-hq"], channels: ["EMAIL"] });
+      const task = (state: string, at: number, name = "10층", type = "OrderDelivery") => {
+        seq += 1;
+        return { msgId: `ts-${seq}`, msgType: "notifyRobotTaskState", robotId: MOCK_ROBOT.id, timestamp: at, data: { tasks: [{ name, type, state }] } };
+      };
+      const t = Date.now() - 10 * 60_000;
+      await ingestAgentNotify(task("Ongoing", t));
+      await ingestAgentNotify(task("Arrive", t + 3 * 60_000));
+      await ingestAgentNotify(task("Ongoing", t, "A", "BackHome")); // 복귀는 배송 아님
+      await ingestAgentNotify(task("Ongoing", t, "9층", "RoomDelivery")); // 객실 배송은 notifyDeliveryTask 로 기록(중복 방지)
+      expect((await processDeliveryEvents()).counts.errors).toBe(0);
+      let legs = await db().select().from(schema.deliveryLegs);
+      expect(legs.length).toBe(1);
+      expect(legs[0]).toMatchObject({ destination: "10층", mode: "OrderDelivery", status: "Arrived" });
+      expect(legs[0].notifiedAt).not.toBeNull();
+      await ingestAgentNotify(task("Fail", t + 8 * 60_000));
+      await processDeliveryEvents();
+      legs = await db().select().from(schema.deliveryLegs);
+      expect(legs[0]).toMatchObject({ status: "Failed", completeType: "FAIL" });
+      expect(await sendDeliveryReminders()).toBe(0);
+
+      // 이틀 전 알림을 뒤늦게 처리(재처리·밀린 알림): 기록은 만들되 알리지 않는다
+      const old = Date.now() - 2 * 86400_000;
+      await ingestAgentNotify(task("Ongoing", old, "8층"));
+      await ingestAgentNotify(task("Arrive", old + 60_000, "8층"));
+      await ingestAgentNotify(task("Complete", old + 2 * 60_000, "8층"));
+      await processDeliveryEvents();
+      const l8 = (await db().select().from(schema.deliveryLegs).where(eq(schema.deliveryLegs.destination, "8층")))[0];
+      expect(l8).toMatchObject({ status: "Complete", notifiedAt: null });
+
+      const s = await getDeliveryStats(hq, { days: 7 });
+      expect(s).toMatchObject({ total: 2, completed: 1, failed: 1, avgWaitMin: 1 });
+      expect(s.kinds["주문 배송"]).toBe(2);
+    });
+
+    it("호출(notifyCustomCall)은 호출 기록으로 남기고 도착 알림은 보내지 않는다", async () => {
+      const hq = await user("u-hq");
+      await syncDeliveryCatalog(client());
+      await setDeliveryRobotSite(hq, "DR-MOCKFLASH01", "site-01");
+      await saveDeliveryRecipients(hq, { siteId: "site-01", destination: "*", userIds: ["u-hq"], channels: ["EMAIL"] });
+      const t = Date.now() - 5 * 60_000;
+      for (const [state, dt] of [["Call_Success", 0], ["ARRIVE", 60_000], ["Call_Complete", 120_000]] as const) {
+        seq += 1;
+        await ingestAgentNotify({ msgId: `cc-${seq}`, msgType: "notifyCustomCall", robotId: MOCK_ROBOT.id, timestamp: t + dt, data: { state, point: "로비", taskId: "T9" } });
+      }
+      await processDeliveryEvents();
+      const legs = await db().select().from(schema.deliveryLegs);
+      expect(legs.length).toBe(1);
+      expect(legs[0]).toMatchObject({ destination: "로비", mode: "Call", status: "Complete", taskRef: "call:T9", notifiedAt: null });
+    });
+
+    it("소식이 끊긴 구간은 12시간 뒤 실패(NO_UPDATE)로 닫는다", async () => {
+      await syncDeliveryCatalog(client());
+      const t = Date.now() - 13 * 3600_000;
+      await ingestAgentNotify(deliveryMsg("OnTheWay", t, "2601"));
+      await ingestAgentNotify(deliveryMsg("OnTheWay", Date.now() - 60_000, "2602"));
+      await processDeliveryEvents();
+      expect(await closeStaleLegs()).toBe(1);
+      const legs = await db().select().from(schema.deliveryLegs);
+      expect(legs.find((l) => l.destination === "2601")).toMatchObject({ status: "Failed", completeType: "NO_UPDATE" });
+      expect(legs.find((l) => l.destination === "2602")?.status).toBe("OnTheWay");
+    });
+
+    it("통계 기간: 1·7·30일 버튼(오늘 포함, 서울 날짜)과 직접 지정(뒤바뀜·최대 366일)", () => {
+      const now = "2026-12-08T03:00:00.000Z"; // 서울 12-08 12:00
+      expect(deliveryStatsRange({ days: 1 }, now)).toMatchObject({ from: "2026-12-08", to: "2026-12-08", days: 1, sinceIso: "2026-12-07T15:00:00.000Z", untilIso: "2026-12-08T15:00:00.000Z", custom: false });
+      expect(deliveryStatsRange({ days: 7 }, now)).toMatchObject({ from: "2026-12-02", days: 7 });
+      expect(deliveryStatsRange({ days: 30 }, now)).toMatchObject({ from: "2026-11-09", days: 30 });
+      expect(deliveryStatsRange({ days: 5 }, now).days).toBe(7);
+      expect(deliveryStatsRange({ from: "2026-12-05", to: "2026-12-01" }, now)).toMatchObject({ from: "2026-12-01", to: "2026-12-05", days: 5, custom: true });
+      expect(deliveryStatsRange({ from: "2024-01-01", to: "2026-12-08" }, now).days).toBe(366);
+      expect(deliveryStatsRange({ from: "bad" }, now)).toMatchObject({ custom: false, days: 7 });
     });
 
     it("즐겨찾기: 저장 → 같은 사업장 로봇으로 보내기(지시 조건 동일) → 삭제, 권한 없는 사람은 못 바꿈", async () => {

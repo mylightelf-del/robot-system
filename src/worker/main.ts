@@ -14,7 +14,7 @@ import { createPuduApi } from "@/lib/vendors/pudu/puduAdapter";
 import { cenobotsDryRun, cenobotsEnabled, processCenobotsEvents, syncCenobotsCatalog, syncCenobotsErrors, syncCenobotsMaps, syncCenobotsPlannedRuns, syncCenobotsReports, syncCenobotsStatus } from "./cenobots";
 import { createCenobotsApi } from "@/lib/vendors/cenobots/cenobotsAdapter";
 import { agentMode } from "@/lib/delivery/agent";
-import { checkStuckRobots, createAgentClient, deliveryShopIds, openPlatformEnabled, processDeliveryEvents, recordDeliverySync, sendDeliveryReminders, syncDeliveryCatalog, syncDeliveryState, syncOpenPlatformCatalog, syncOpenPlatformState } from "@/lib/services/delivery";
+import { checkStuckRobots, closeStaleLegs, createAgentClient, deliveryShopIds, openPlatformEnabled, processDeliveryEvents, recordDeliverySync, sendDeliveryReminders, syncDeliveryCatalog, syncDeliveryState, syncOpenPlatformCatalog, syncOpenPlatformState } from "@/lib/services/delivery";
 import { vendorModes } from "@/lib/vendors";
 import { purgeOldVendorEvents, writeHeartbeat } from "@/lib/ops/heartbeat";
 import { autoCreateScheduledDrafts } from "@/lib/services/reports";
@@ -198,7 +198,8 @@ async function main() {
       loop("delivery-remind", 30_000, async () => {
         const n = await sendDeliveryReminders();
         const st = await checkStuckRobots();
-        if (n || st) log(`배송 재알림 ${n}건 · 막힘 알림 ${st}건`);
+        const stale = await closeStaleLegs();
+        if (n || st || stale) log(`배송 재알림 ${n}건 · 막힘 알림 ${st}건 · 소식 끊긴 구간 종료 ${stale}건`);
       }),
     );
   }

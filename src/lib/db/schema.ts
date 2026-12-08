@@ -792,7 +792,7 @@ export const deliveryLegs = pgTable(
     taskRef: text(),
     mode: text().notNull().default(""), // General/Direct/Birthday/Special
     source: text().notNull().default(""), // remote/manual
-    status: text().$type<"Await" | "OnTheWay" | "Arrived" | "Complete" | "Cancel">().notNull(),
+    status: text().$type<"Await" | "OnTheWay" | "Arrived" | "Complete" | "Cancel" | "Failed">().notNull(), // Failed: 미수령 복귀(FAIL)·소식 끊김(NO_UPDATE)
     firstSeenAt: isoTimestamp().notNull(),
     onTheWayAt: isoTimestamp(),
     arrivedAt: isoTimestamp(),
