@@ -312,6 +312,12 @@ describe("배송 도착 알림(모의 에이전트)", () => {
       const legs = await db().select().from(schema.deliveryLegs);
       expect(legs.find((l) => l.destination === "2601")).toMatchObject({ status: "Failed", completeType: "NO_UPDATE" });
       expect(legs.find((l) => l.destination === "2602")?.status).toBe("OnTheWay");
+      // 호출은 끝 신호가 없어도 실패가 아니라 완료(NO_END)
+      seq += 1;
+      await ingestAgentNotify({ msgId: `cc-${seq}`, msgType: "notifyCustomCall", robotId: MOCK_ROBOT.id, timestamp: t, data: { state: "Call_Success", point: "231", taskId: "X1" } });
+      await processDeliveryEvents();
+      expect(await closeStaleLegs()).toBe(1);
+      expect((await db().select().from(schema.deliveryLegs).where(eq(schema.deliveryLegs.destination, "231")))[0]).toMatchObject({ status: "Complete", completeType: "NO_END" });
     });
 
     it("통계 기간: 1·7·30일 버튼(오늘 포함, 서울 날짜)과 직접 지정(뒤바뀜·최대 366일)", () => {

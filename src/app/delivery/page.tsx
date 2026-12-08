@@ -10,7 +10,7 @@ import { formatDateTime, formatDurationMin, formatTime, nowIso, relativeFromNow 
 const STATUS_KO: Record<string, string> = { Await: "대기", OnTheWay: "이동 중", Arrived: "도착", Complete: "완료", Cancel: "취소", Failed: "실패" };
 const STATUS_TONE: Record<string, string> = { Await: "bg-gray-100 text-gray-700", OnTheWay: "bg-blue-50 text-blue-700", Arrived: "bg-amber-50 text-amber-800", Complete: "bg-emerald-50 text-emerald-700", Cancel: "bg-gray-100 text-gray-500", Failed: "bg-red-50 text-red-700" };
 const MOVE_KO: Record<string, string> = { Idle: "출발지 대기", Moving: "이동 중", Approaching: "접근 중", Arrive: "도착", Stuck: "장애물", Pause: "일시정지", Avoid: "로봇 회피", Error: "이상" };
-const COMPLETE_KO: Record<string, string> = { TIMEOUT: "시간 초과", MENUAL: "로봇 화면", MANUAL: "로봇 화면", REMOTE: "원격", QRCODE: "QR", TRAY_EMPTY: "빈 트레이 감지", FAIL: "미수령 복귀", NO_UPDATE: "소식 끊김·자동 종료" };
+const COMPLETE_KO: Record<string, string> = { TIMEOUT: "시간 초과", MENUAL: "로봇 화면", MANUAL: "로봇 화면", REMOTE: "원격", QRCODE: "QR", TRAY_EMPTY: "빈 트레이 감지", FAIL: "미수령 복귀", NO_UPDATE: "소식 끊김·자동 종료", NO_END: "끝 신호 없음" };
 
 /** 배송 — 배송로봇 상태·배송 기록·도착 알림 수신자(docs/23). 청소 화면과 분리. */
 export default async function DeliveryPage({ searchParams }: { searchParams: Promise<{ site?: string; sd?: string; sf?: string; st?: string }> }) {
@@ -31,7 +31,7 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
   const robotName = (id: string) => v.robots.find((r) => r.id === id)?.name ?? id;
   const today = v.legs.filter((l) => now.slice(0, 10) === l.firstSeenAt.slice(0, 10));
   const arrivedOpen = v.legs.filter((l) => l.arrivedAt && !l.completedAt && !l.cancelledAt);
-  const waits = v.legs.filter((l) => l.arrivedAt && l.completedAt && l.status === "Complete").map((l) => (new Date(l.completedAt!).getTime() - new Date(l.arrivedAt!).getTime()) / 60000);
+  const waits = v.legs.filter((l) => l.arrivedAt && l.completedAt && l.status === "Complete" && l.mode !== "Call").map((l) => (new Date(l.completedAt!).getTime() - new Date(l.arrivedAt!).getTime()) / 60000);
   const avgWait = waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length : null;
   const destinationsBySite: Record<string, string[]> = {};
   for (const r of v.robots) if (r.siteId) destinationsBySite[r.siteId] = Array.from(new Set([...(destinationsBySite[r.siteId] ?? []), ...r.destinations.map((d) => d.name)]));

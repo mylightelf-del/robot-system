@@ -357,12 +357,20 @@ async function applyLeg(robot: { id: string; siteId: string | null; name: string
  */
 export async function closeStaleLegs(now: string = nowIso(), staleHours = 12): Promise<number> {
   const before = new Date(new Date(now).getTime() - staleHours * 3600_000).toISOString();
-  const rows = await getDb()
+  const open = and(inArray(schema.deliveryLegs.status, ["Await", "OnTheWay", "Arrived"]), sql`${schema.deliveryLegs.lastEventAt} < ${before}`);
+  const db = getDb();
+  // 호출: PUDU 클라우드는 호출마다 접수·도착 중 일부만 보내고 끝 신호는 거의 보내지 않는다(실측 2026-12) → 실패가 아니라 '완료(끝 신호 없음)'
+  const calls = await db
+    .update(schema.deliveryLegs)
+    .set({ status: "Complete", completeType: "NO_END", completedAt: sql`coalesce(${schema.deliveryLegs.completedAt}, ${schema.deliveryLegs.lastEventAt})` })
+    .where(and(open, eq(schema.deliveryLegs.mode, "Call")))
+    .returning({ id: schema.deliveryLegs.id });
+  const rows = await db
     .update(schema.deliveryLegs)
     .set({ status: "Failed", completeType: "NO_UPDATE", completedAt: sql`coalesce(${schema.deliveryLegs.completedAt}, ${schema.deliveryLegs.lastEventAt})` })
-    .where(and(inArray(schema.deliveryLegs.status, ["Await", "OnTheWay", "Arrived"]), sql`${schema.deliveryLegs.lastEventAt} < ${before}`))
+    .where(open)
     .returning({ id: schema.deliveryLegs.id });
-  return rows.length;
+  return rows.length + calls.length;
 }
 
 // ---------------------------------------------------------------- 알림
@@ -839,7 +847,7 @@ export async function getDeliveryStats(user: User, opts: { siteId?: string; days
     const d = byDest.get(l.destination) ?? { count: 0, waits: [], travels: [], cancels: 0, failed: 0 };
     d.count += 1;
     // 수령 대기: 도착→완료(수령). 실패(미수령 복귀·소식 끊김)는 받지 않은 것이라 빼고 따로 센다.
-    if (l.arrivedAt && l.completedAt && l.status === "Complete") {
+    if (l.arrivedAt && l.completedAt && l.status === "Complete" && l.mode !== "Call") {
       const w = (new Date(l.completedAt).getTime() - new Date(l.arrivedAt).getTime()) / 60000;
       if (w >= 0) {
         d.waits.push(w);
