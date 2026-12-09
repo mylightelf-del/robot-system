@@ -158,12 +158,12 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
         <p className="text-xs text-gray-500 mt-2">도착하면 수신자(지시할 때 고른 사람 → 목적지 수신자 → 기본 수신자)에게 바로 알리고, {v.remindMinutes ? `${v.remindMinutes}분 안에 로봇 화면에서 확인(완료)이 없으면 한 번 더 알립니다(수령 알림만 재알림).` : "재알림은 꺼져 있습니다."} 배송이 취소되면 그 수신자에게, 로봇이 {v.stuckMinutes}분 넘게 막히거나 운행 오류로 멈추면 기본 수신자(*)에게 알립니다.</p>
       </Card>
 
-      <div className="grid lg:grid-cols-2 gap-4 mt-4 items-start">
-        <Card title="배송 보내기 · 이동" className="min-w-0">
+      <div className="grid lg:grid-cols-2 gap-4 mt-4">
+        <Card title="배송 보내기 · 이동" className="min-w-0 h-full">
           <DispatchPanel presets={presets.map((p) => ({ id: p.id, siteId: p.siteId, name: p.name, trays: p.trays, sort: p.sort, executeTask: p.executeTask }))} robots={v.dispatchable.map((r) => ({ id: r.id, name: r.name, siteId: r.siteId!, destinations: r.destinations.map((d) => d.name), busy: (r.lastState as { robotState?: string } | null)?.robotState === "BUSY" }))} users={v.users.map((u) => ({ id: u.id, name: u.name }))} contacts={v.contacts} />
           {v.robots.some((r) => r.siteId && !v.dispatchable.some((x) => x.id === r.id)) && <p className="text-xs text-amber-700 mt-2">사업장의 원격 제어가 꺼져 있으면 지시할 수 없습니다(관리 설정 → 원격 제어).</p>}
         </Card>
-        <Card title={`배송 통계 (${stats.custom ? `${stats.from} ~ ${stats.to}` : stats.days === 1 ? "오늘" : `최근 ${stats.days}일`})`} className="min-w-0">
+        <Card title={`배송 통계 (${stats.custom ? `${stats.from} ~ ${stats.to}` : stats.days === 1 ? "오늘" : `최근 ${stats.days}일`})`} className="min-w-0 h-full">
           <div id="stats" className="flex flex-wrap items-center gap-2 mb-3 text-sm">
             {[1, 7, 30].map((d) => (
               <a key={d} href={statsHref(d)} className={`rounded border px-3 py-1 ${!stats.custom && stats.days === d ? "bg-blue-600 text-white border-blue-600" : "bg-white hover:bg-gray-50"}`}>{d === 1 ? "1일(오늘)" : `${d}일`}</a>
@@ -180,32 +180,32 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
           {stats.total === 0 ? (
             <Empty>이 기간에 통계를 낼 배송 기록이 없습니다.</Empty>
           ) : (
-            <div className="grid sm:grid-cols-2 gap-4 text-sm">
+            <div className="space-y-3 text-sm">
               <div className="space-y-1">
                 <div>배송 구간 <b>{stats.total}</b>건 · 완료 {stats.completed} · 실패 {stats.failed} · 취소 {stats.cancelled}</div>
-                <div className="text-xs text-gray-600">종류: {Object.entries(stats.kinds).map(([k, n]) => `${k} ${n}`).join(" · ")} · 로봇: {stats.robots.map((r) => `${r.name} ${r.count}`).join(" · ")}</div>
                 <div>평균 이동 시간 <b>{stats.avgTravelMin === null ? "없음" : `${stats.avgTravelMin}분`}</b> · 평균 수령 대기 <b>{stats.avgWaitMin === null ? "없음" : `${stats.avgWaitMin}분`}</b></div>
+                <div className="text-xs text-gray-600">종류: {Object.entries(stats.kinds).map(([k, n]) => `${k} ${n}`).join(" · ")} · 로봇: {stats.robots.map((r) => `${r.name} ${r.count}`).join(" · ")}</div>
                 <div className="text-xs text-gray-600">완료 방식: {Object.entries(stats.completeTypes).map(([k, n]) => `${COMPLETE_KO[k] ?? k} ${n}`).join(" · ") || "없음"}</div>
-                <div className="mt-2 text-xs font-medium">시간대별</div>
-                <div className="flex items-end gap-px h-16">
-                  {stats.hourly.map((n, h) => {
-                    const max = Math.max(1, ...stats.hourly);
-                    return <div key={h} title={`${h}시 ${n}건`} className="flex-1 bg-blue-400/80 rounded-t" style={{ height: `${(n / max) * 100}%`, minHeight: n ? 2 : 0 }} />;
-                  })}
-                </div>
-                <div className="flex justify-between text-[10px] text-gray-500"><span>0시</span><span>12시</span><span>23시</span></div>
               </div>
-              <div>
-                <div className="text-xs font-medium mb-1">일별</div>
-                <div className="flex items-end gap-px h-24">
-                  {stats.daily.map((d) => {
-                    const max = Math.max(1, ...stats.daily.map((x) => x.count));
-                    return <div key={d.date} title={`${d.date} ${d.count}건`} className="flex-1 bg-emerald-400/80 rounded-t" style={{ height: `${(d.count / max) * 100}%`, minHeight: d.count ? 2 : 0 }} />;
-                  })}
-                </div>
-                <div className="flex justify-between text-[10px] text-gray-500"><span>{stats.daily[0]?.date.slice(5)}</span><span>{stats.daily[stats.daily.length - 1]?.date.slice(5)}</span></div>
+              {/* 두 차트는 같은 줄·같은 높이(제목·막대·축 이름 위치 동일) */}
+              <div className="grid grid-cols-2 gap-4">
+                {[
+                  { label: "시간대별", color: "bg-blue-400/80", bars: stats.hourly.map((n, h) => ({ key: String(h), title: `${h}시 ${n}건`, n })), axis: ["0시", "12시", "23시"] },
+                  { label: "일별", color: "bg-emerald-400/80", bars: stats.daily.map((d) => ({ key: d.date, title: `${d.date} ${d.count}건`, n: d.count })), axis: [stats.daily[0]?.date.slice(5) ?? "", stats.daily[stats.daily.length - 1]?.date.slice(5) ?? ""] },
+                ].map((c) => {
+                  const max = Math.max(1, ...c.bars.map((b) => b.n));
+                  return (
+                    <div key={c.label} className="min-w-0">
+                      <div className="text-xs font-medium mb-1">{c.label}</div>
+                      <div className="flex items-end gap-px h-24 border-b border-gray-200">
+                        {c.bars.map((b) => <div key={b.key} title={b.title} className={`flex-1 ${c.color} rounded-t`} style={{ height: `${(b.n / max) * 100}%`, minHeight: b.n ? 2 : 0 }} />)}
+                      </div>
+                      <div className="flex justify-between text-[10px] text-gray-500 mt-0.5">{c.axis.map((x, i) => <span key={i}>{x}</span>)}</div>
+                    </div>
+                  );
+                })}
               </div>
-              <div className="overflow-auto max-h-80 sm:col-span-2">
+              <div className="overflow-auto max-h-64">
                 <table className="data [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:bg-white">
                   <thead><tr><th>목적지</th><th className="text-right">건</th><th className="text-right">이동</th><th className="text-right">수령 대기</th><th className="text-right">실패</th><th className="text-right">취소</th></tr></thead>
                   <tbody>
