@@ -24,6 +24,7 @@ import { keepKakaoLinksAlive } from "@/lib/notify/kakao";
 import { channelModes } from "@/lib/notify/notifier";
 import { followupTick } from "@/lib/services/followup";
 import { generatePmInspections } from "@/lib/services/pm";
+import { syncPuduFloorMaps } from "@/lib/services/sites";
 
 const tickSeconds = Number(process.env.SIMULATION_TICK_SECONDS ?? 2);
 const vendorMode = process.env.VENDOR_MODE || "sample";
@@ -76,6 +77,13 @@ async function main() {
       }),
     );
     jobs.push(loop("pudu-catalog", catalogMin * 60_000, async () => report(await syncPuduCatalog(api))));
+    // 층을 지도별로 나누기: 로봇이 쓰는 지도가 사업장 어느 층에도 없으면 그 지도의 층을 만들어 가져온다(10분)
+    jobs.push(
+      loop("pudu-floor-maps", 10 * 60_000, async () => {
+        const r = await syncPuduFloorMaps();
+        if (r.imported || !r.ok) log(r.detail);
+      }),
+    );
     jobs.push(
       loop("pudu-events", 5000, async () => {
         const r = await processPuduEvents();

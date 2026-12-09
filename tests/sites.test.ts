@@ -6,8 +6,8 @@ import { PuduAdapter } from "@/lib/vendors/pudu/puduAdapter";
 import { syncPuduStatus } from "@/worker/pudu";
 import { puduImportRobots } from "@/lib/services/admin";
 import { relocateRobot } from "@/lib/services/admin";
-import { alignFloorMapsToRobots, createFloor, createSite, deleteFloor, deleteSite, getMapImage, importPuduMap, listPuduMapsForSite, polygonAreaM2, refetchMapImage, refreshMapElements, renameFloor, updateSite } from "@/lib/services/sites";
-import { getRobotDetail } from "@/lib/services/robots";
+import { puduFloorName, syncPuduFloorMaps, alignFloorMapsToRobots, createFloor, createSite, deleteFloor, deleteSite, getMapImage, importPuduMap, listPuduMapsForSite, polygonAreaM2, refetchMapImage, refreshMapElements, renameFloor, updateSite } from "@/lib/services/sites";
+import { getRobotDetail, getSiteView } from "@/lib/services/robots";
 import { worldToPixel } from "@/lib/domain/types";
 import { getDb, resetAndSeed, schema, user } from "./helpers";
 import { MOCK_KEY, MOCK_SECRET, MOCK_SHOP, MOCK_SN, startMockPudu, type MockState } from "./pudu-mock-server";
@@ -176,6 +176,44 @@ describe("사업장·층·지도 관리(운영 준비)", () => {
     expect(state.execCalls.length).toBe(0); // 로봇에 명령을 보내지 않음
     expect((await alignFloorMapsToRobots(hq)).find((x) => x.floorId === "site-01-f1")!.status).toBe("MATCH");
     await expect(alignFloorMapsToRobots(await user("u-site-a"))).rejects.toThrow();
+  });
+
+  it("층을 지도별로 나누기: 로봇이 쓰는 지도가 층에 없으면 층을 만들어 가져오고, 로봇은 그 층에 보인다(등록 층·로봇은 그대로)", async () => {
+    expect(puduFloorName("-2#6#아산탕정지하2층_1")).toBe("아산탕정지하2층_1");
+    expect(puduFloorName("lobby")).toBe("lobby");
+    const hq = await user("u-hq");
+    expect(await puduImportRobots(hq, "site-01", "site-01-f1", [MOCK_SN])).toBe(1);
+    const robot = (await db().query.robots.findFirst({ where: and(eq(schema.robots.vendor, "PUDU"), eq(schema.robots.vendorRobotId, MOCK_SN)) }))!;
+    await importPuduMap(hq, "site-01-f1", "1#1#lobby");
+    state.mapName = "-1#0#basement";
+    await syncPuduStatus(new PuduAdapter(api));
+    expect((await db().query.robotStatus.findFirst({ where: eq(schema.robotStatus.robotId, robot.id) }))!.mapVersionId).toBe("pudu:-1#0#basement");
+    // 상세 화면: 지도가 없는 층이라 등록 층 기준 '지도 불일치'
+    expect((await getRobotDetail(hq, robot.id)).mapMismatch).toBe(true);
+
+    const r = await syncPuduFloorMaps();
+    expect(r).toMatchObject({ ok: true, imported: 1 });
+    const floor = (await db().query.floors.findFirst({ where: and(eq(schema.floors.siteId, "site-01"), eq(schema.floors.name, "basement")) }))!;
+    expect(floor).toBeTruthy();
+    expect((await syncPuduFloorMaps()).imported).toBe(0); // 두 번째는 할 일 없음
+
+    await syncPuduStatus(new PuduAdapter(api));
+    const st = (await db().query.robotStatus.findFirst({ where: eq(schema.robotStatus.robotId, robot.id) }))!;
+    expect(st.mapVersionId).toBe(floor.currentMapVersionId);
+    expect(st.pose).not.toBeNull();
+    const view = await getSiteView(hq, "site-01", floor.id);
+    expect(view.robots.map((x) => x.robot.id)).toContain(robot.id);
+    expect((await getSiteView(hq, "site-01", "site-01-f1")).robots.map((x) => x.robot.id)).not.toContain(robot.id);
+    const d = await getRobotDetail(hq, robot.id);
+    expect([d.floor.id, d.mapMismatch]).toEqual([floor.id, false]);
+    const after = (await db().query.robots.findFirst({ where: eq(schema.robots.id, robot.id) }))!;
+    expect(after.floorId).toBe("site-01-f1"); // 등록 층은 그대로
+    expect(state.execCalls.length).toBe(0); // 로봇에 명령 없음
+
+    // 원래 지도로 돌아오면 원래 층에 보인다
+    state.mapName = "1#1#lobby";
+    await syncPuduStatus(new PuduAdapter(api));
+    expect((await getRobotDetail(hq, robot.id)).floor.id).toBe("site-01-f1");
   });
 
   it("실제 로봇의 배치 변경은 사유가 필요하다(로봇 자체 지도는 바꾸지 않음)", async () => {

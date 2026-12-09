@@ -4,7 +4,7 @@ import type { Command, CommandOrigin, CommandType, User } from "@/lib/domain/typ
 import { ALLOWED_BY_STATUS } from "@/lib/domain/commands";
 import { accessibleSiteIds, assertActive, assertCommandAllowed, assertRobotAccess, assertSiteAccess, isCustomer } from "@/lib/auth/authz";
 import { getDb, schema } from "@/lib/db/client";
-import { getFloor, getMapVersion, getRobot, getStatus, listSitesByIds, listUsers, listZonesByFloor, loadSettings, type DbLike } from "@/lib/db/repo";
+import { getRobot, getStatus, listSitesByIds, listUsers, listZonesByFloor, loadSettings, robotMapFloor, type DbLike } from "@/lib/db/repo";
 import { getAdapter } from "@/lib/vendors";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/util/errors";
 import { newId } from "@/lib/util/random";
@@ -35,9 +35,10 @@ const LIVE_STATUS_MAX_AGE_MS = 5 * 60_000;
 export async function validateAreaParams(robotId: string, params: Record<string, unknown>, db: DbLike = getDb()): Promise<{ zoneIds: string[]; polygon: [number, number][] | null; mapVersionId: string }> {
   const robot = await getRobot(robotId, db);
   if (!robot) throw new NotFoundError();
-  const floor = (await getFloor(robot.floorId, db))!;
-  const map = (await getMapVersion(floor.currentMapVersionId, db))!;
   const status = await getStatus(robot.id, db);
+  // 지금 쓰는 지도가 걸린 층 기준(층을 지도별로 나눈 사업장). 구역도 그 층 것만 허용한다.
+  const { floor, map: m } = await robotMapFloor(robot, status?.mapVersionId, db);
+  const map = m!;
   const mapVersionId = String(params.mapVersionId ?? "");
   if (mapVersionId !== map.id) throw new ValidationError("요청한 지도 버전이 현재 지도 버전과 다릅니다. 지도를 새로 고친 뒤 다시 지정하세요.");
   if (status?.mapVersionId && status.mapVersionId !== map.id) throw new ValidationError("로봇이 보고한 지도 버전이 현재 지도와 다릅니다(지도 버전 불일치). 로봇 지도 동기화 후 가능합니다.");

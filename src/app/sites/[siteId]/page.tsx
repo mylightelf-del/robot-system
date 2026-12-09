@@ -1,7 +1,10 @@
 import { isCustomer } from "@/lib/auth/authz";
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getSiteView } from "@/lib/services/robots";
+import { getSiteView, SiteHasNoFloorsError } from "@/lib/services/robots";
+import { getSite } from "@/lib/db/repo";
+import { getDb, schema } from "@/lib/db/client";
+import { eq } from "drizzle-orm";
 import { listIncidents } from "@/lib/services/incidents";
 import { AppError } from "@/lib/util/errors";
 import { Card, Empty, Notice, PageTitle } from "@/components/ui";
@@ -9,7 +12,7 @@ import { AccessDenied } from "@/components/AccessDenied";
 import { FloorMap } from "@/components/FloorMap";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Battery, IncidentStatusBadge, SeverityBadge, StatusBadge } from "@/components/StatusBadge";
-import { formatDateTime, relativeFromNow } from "@/lib/util/time";
+import { formatDateTime, nowIso, relativeFromNow } from "@/lib/util/time";
 import { MODEL_LABEL, VENDOR_LABEL } from "@/lib/domain/commands";
 
 export default async function SitePage({ params, searchParams }: { params: Promise<{ siteId: string }>; searchParams: Promise<{ floor?: string }> }) {
@@ -20,6 +23,33 @@ export default async function SitePage({ params, searchParams }: { params: Promi
   try {
     view = await getSiteView(user, siteId, floor);
   } catch (e) {
+    // 층이 없는 사업장(배송로봇만 있는 곳): 차단 대신 안내 + 이 사업장의 배송로봇. 접근 권한 검사는 getSiteView 가 먼저 통과했다.
+    if (e instanceof SiteHasNoFloorsError) {
+      const site = await getSite(siteId);
+      const delivery = isCustomer(user) ? [] : await getDb().select().from(schema.deliveryRobots).where(eq(schema.deliveryRobots.siteId, siteId));
+      return (
+        <>
+          <PageTitle title={site?.name ?? siteId} subtitle={site?.address ?? ""} />
+          <Card title="층 지도">
+            <Empty>이 사업장에는 청소로봇 층(지도)이 없습니다.{delivery.length ? " 배송로봇만 있는 사업장입니다." : ""}</Empty>
+            {user.role === "HQ_ADMIN" && <p className="text-xs text-gray-500 mt-2">청소로봇을 둘 경우 관리 설정 → 사업장에서 층을 추가하세요.</p>}
+          </Card>
+          {delivery.length > 0 && (
+            <Card title="배송로봇" className="mt-4">
+              <ul className="divide-y text-sm">
+                {delivery.map((r) => (
+                  <li key={r.id} className="py-2 flex items-center gap-2">
+                    <b>{r.name}</b>
+                    <span className="text-xs text-gray-500">마지막 수신 {r.lastSeenAt ? relativeFromNow(r.lastSeenAt, nowIso()) : "없음"}</span>
+                  </li>
+                ))}
+              </ul>
+              <Link href={`/delivery?site=${siteId}`} className="inline-block mt-2 text-sm text-blue-700 underline">배송 화면에서 보기 →</Link>
+            </Card>
+          )}
+        </>
+      );
+    }
     return <AccessDenied reason={e instanceof AppError ? e.message : "접근할 수 없습니다."} />;
   }
   const incidents = (await listIncidents(user, { siteId })).slice(0, 5);
