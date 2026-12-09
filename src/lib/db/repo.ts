@@ -13,6 +13,7 @@ export interface AppSettings {
   commandExpiryMinutes: number;
   commandAcceptedTimeoutSeconds: number;
   staleThresholdMinutes: number;
+  deliveryHideEmergencyStop: boolean;
 }
 
 export async function loadSettings(db: DbLike = getDb()): Promise<AppSettings> {
@@ -20,7 +21,7 @@ export async function loadSettings(db: DbLike = getDb()): Promise<AppSettings> {
   if (row) return row;
   // 설정 행이 없으면 기본값으로 생성한다(확정값이 아니라 운영 설정의 초기값).
   const [created] = await db.insert(schema.appSettings).values({ id: "default" }).onConflictDoNothing().returning();
-  return created ?? { siteManagerCanConfirmReports: false, commandExpiryMinutes: 5, commandAcceptedTimeoutSeconds: 60, staleThresholdMinutes: 15 };
+  return created ?? { siteManagerCanConfirmReports: false, commandExpiryMinutes: 5, commandAcceptedTimeoutSeconds: 60, staleThresholdMinutes: 15, deliveryHideEmergencyStop: true };
 }
 
 /** 운영 중인 사업장 ID(사용 중지된 사업장 제외). 권한 계산의 기준이므로 중지된 사업장은 모든 운영 화면·명령·보고서 목록에서 빠진다. */

@@ -4,12 +4,17 @@ import { AppError } from "@/lib/util/errors";
 import { AccessDenied } from "@/components/AccessDenied";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Card, Empty, Notice, PageTitle, Stat } from "@/components/ui";
-import { ContactsPanel, DeliverySyncButton, DispatchPanel, RecipientsEditor, RobotSiteSelect } from "@/components/DeliveryPanels";
+import { ContactsPanel, DeliverySyncButton, DispatchPanel, EmergencyStopToggle, RecipientsEditor, RobotSiteSelect } from "@/components/DeliveryPanels";
 import { formatDateTime, formatDurationMin, formatTime, nowIso, relativeFromNow } from "@/lib/util/time";
 
 const STATUS_KO: Record<string, string> = { Await: "대기", OnTheWay: "이동 중", Arrived: "도착", Complete: "완료", Cancel: "취소", Failed: "실패" };
 const STATUS_TONE: Record<string, string> = { Await: "bg-gray-100 text-gray-700", OnTheWay: "bg-blue-50 text-blue-700", Arrived: "bg-amber-50 text-amber-800", Complete: "bg-emerald-50 text-emerald-700", Cancel: "bg-gray-100 text-gray-500", Failed: "bg-red-50 text-red-700" };
 const MOVE_KO: Record<string, string> = { Idle: "출발지 대기", Moving: "이동 중", Approaching: "접근 중", Arrive: "도착", Stuck: "장애물", Pause: "일시정지", Avoid: "로봇 회피", Error: "이상" };
+/** 배송 기록용 짧은 날짜·시각(서울): 12.09 08:58 */
+function shortDateTime(iso: string): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return `${p.month}.${p.day} ${p.hour}:${p.minute}`;
+}
 const COMPLETE_KO: Record<string, string> = { TIMEOUT: "시간 초과", MENUAL: "로봇 화면", MANUAL: "로봇 화면", REMOTE: "원격", QRCODE: "QR", TRAY_EMPTY: "빈 트레이 감지", FAIL: "미수령 복귀", NO_UPDATE: "소식 끊김·자동 종료", NO_END: "끝 신호 없음" };
 
 /** 배송 — 배송로봇 상태·배송 기록·도착 알림 수신자(docs/23). 청소 화면과 분리. */
@@ -29,9 +34,14 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
   const now = nowIso();
   const siteName = (id: string | null) => (id ? (v.sites.find((s) => s.id === id)?.name ?? id) : "(미지정)");
   const robotName = (id: string) => v.robots.find((r) => r.id === id)?.name ?? id;
-  const today = v.legs.filter((l) => now.slice(0, 10) === l.firstSeenAt.slice(0, 10));
-  const arrivedOpen = v.legs.filter((l) => l.arrivedAt && !l.completedAt && !l.cancelledAt);
-  const waits = v.legs.filter((l) => l.arrivedAt && l.completedAt && l.status === "Complete" && l.mode !== "Call").map((l) => (new Date(l.completedAt!).getTime() - new Date(l.arrivedAt!).getTime()) / 60000);
+  // 상단 카드: 최근 7일(배송 기록과 같은 기간). 호출은 배송 건수·수령 대기에서 뺀다.
+  const deliveries = v.legs.filter((l) => l.mode !== "Call");
+  const calls = v.legs.length - deliveries.length;
+  const doneCount = deliveries.filter((l) => l.status === "Complete").length;
+  const failCount = deliveries.filter((l) => l.status === "Failed").length;
+  const arrivedOpen = deliveries.filter((l) => l.arrivedAt && !l.completedAt && !l.cancelledAt);
+  const onlineRobots = v.robots.filter((r) => r.lastSeenAt && new Date(now).getTime() - new Date(r.lastSeenAt).getTime() <= 5 * 60_000).length;
+  const waits = deliveries.filter((l) => l.arrivedAt && l.completedAt && l.status === "Complete").map((l) => (new Date(l.completedAt!).getTime() - new Date(l.arrivedAt!).getTime()) / 60000);
   const avgWait = waits.length ? waits.reduce((a, b) => a + b, 0) / waits.length : null;
   const destinationsBySite: Record<string, string[]> = {};
   for (const r of v.robots) if (r.siteId) destinationsBySite[r.siteId] = Array.from(new Set([...(destinationsBySite[r.siteId] ?? []), ...r.destinations.map((d) => d.name)]));
@@ -78,20 +88,21 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
       })()}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-        <Stat label="배송로봇" value={`${v.robots.length}대`} />
-        <Stat label="오늘 배송 구간" value={`${today.length}건`} />
-        <Stat label="도착 후 미수령" value={`${arrivedOpen.length}건`} tone={arrivedOpen.length ? "warn" : "default"} />
-        <Stat label="평균 수령 대기(7일)" value={avgWait === null ? "없음" : formatDurationMin(Math.round(avgWait))} />
+        <Stat label="배송로봇(수신 중)" value={`${v.robots.length}대 (${onlineRobots})`} />
+        <Stat label="배송(최근 7일)" value={`${deliveries.length}건`} hint={`완료 ${doneCount} · 실패 ${failCount}${calls ? ` · 호출 ${calls}` : ""}`} />
+        <Stat label="도착 후 미수령(지금)" value={`${arrivedOpen.length}건`} tone={arrivedOpen.length ? "warn" : "default"} />
+        <Stat label="평균 수령 대기(최근 7일)" value={avgWait === null ? "없음" : formatDurationMin(Math.round(avgWait))} />
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-4">
+      <div className="grid lg:grid-cols-3 gap-4 items-start">
         <Card title="배송로봇" className="lg:col-span-1">
           {v.robots.length === 0 ? (
             <Empty>등록된 배송로봇이 없습니다. 에이전트 연결 후 자동으로 나타납니다.</Empty>
           ) : (
-            <ul className="divide-y text-sm">
+            <ul className="divide-y text-sm max-h-[28rem] overflow-y-auto pr-1">
               {v.robots.map((r) => {
-                const s = (r.lastState ?? {}) as { robotState?: string; moveState?: string; robotPower?: number; chargeStage?: string };
+                const s = (r.lastState ?? {}) as { robotState?: string; moveState?: string; robotPower?: number; chargeStage?: string; emergencyStop?: boolean };
+                const move = s.moveState === "Error" && s.emergencyStop ? (v.hideEmergencyStop ? "정지(버튼)" : "비상정지 버튼") : s.moveState ? (MOVE_KO[s.moveState] ?? s.moveState) : "";
                 const stale = !r.lastSeenAt || new Date(now).getTime() - new Date(r.lastSeenAt).getTime() > 5 * 60_000;
                 return (
                   <li key={r.id} className="py-2">
@@ -102,7 +113,7 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
                       {typeof s.robotPower === "number" && <span className="text-xs text-gray-600">배터리 {s.robotPower}%</span>}
                     </div>
                     <div className="text-xs text-gray-500">
-                      {s.moveState ? `${MOVE_KO[s.moveState] ?? s.moveState} · ` : ""}마지막 수신 {r.lastSeenAt ? relativeFromNow(r.lastSeenAt, now) : "없음"} · 매장 {r.shopName || "-"}
+                      {move ? `${move} · ` : ""}마지막 수신 {r.lastSeenAt ? relativeFromNow(r.lastSeenAt, now) : "없음"} · 매장 {r.shopName || "-"}
                     </div>
                     <div className="text-xs mt-1">사업장: {v.admin ? <RobotSiteSelect robotId={r.id} siteId={r.siteId} sites={v.sites.map((s) => ({ id: s.id, name: s.name }))} /> : siteName(r.siteId)}</div>
                   </li>
@@ -116,22 +127,22 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
           {v.legs.length === 0 ? (
             <Empty>배송 기록이 없습니다.</Empty>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="data">
+            <div className="overflow-auto max-h-[28rem] border rounded">
+              <table className="data [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:bg-white [&_thead_th]:z-10">
                 <thead><tr><th>시작</th><th>로봇</th><th>목적지</th><th>상태</th><th>도착</th><th>완료</th><th>수령 대기</th><th>알림</th></tr></thead>
                 <tbody>
                   {v.legs.map((l) => {
                     const wait = l.arrivedAt ? ((l.completedAt ? new Date(l.completedAt) : l.cancelledAt ? new Date(l.cancelledAt) : new Date(now)).getTime() - new Date(l.arrivedAt).getTime()) / 60000 : null;
                     return (
                       <tr key={l.id}>
-                        <td className="whitespace-nowrap">{formatDateTime(l.firstSeenAt)}</td>
-                        <td>{robotName(l.robotId)}</td>
-                        <td><b>{l.destination}</b><div className="text-[11px] text-gray-500">{l.mode === "OrderDelivery" ? "주문 배송(로봇 화면)" : l.mode === "Call" ? "호출" : `트레이 ${l.trayIndex + 1}${l.source === "manual" ? " · 로봇 화면" : l.source === "remote" ? " · 원격" : ""}`}</div></td>
+                        <td className="whitespace-nowrap">{shortDateTime(l.firstSeenAt)}</td>
+                        <td className="whitespace-nowrap">{robotName(l.robotId)}</td>
+                        <td className="whitespace-nowrap"><b>{l.destination}</b><div className="text-[11px] text-gray-500">{l.mode === "OrderDelivery" ? "주문 배송(로봇 화면)" : l.mode === "Call" ? "호출" : `트레이 ${l.trayIndex + 1}${l.source === "manual" ? " · 로봇 화면" : l.source === "remote" ? " · 원격" : ""}`}</div></td>
                         <td><span className={`whitespace-nowrap text-xs rounded-full px-2 py-0.5 ${STATUS_TONE[l.status] ?? ""}`}>{STATUS_KO[l.status] ?? l.status}</span></td>
                         <td className="whitespace-nowrap">{l.arrivedAt ? formatTime(l.arrivedAt) : "-"}</td>
                         <td className="whitespace-nowrap">{l.status === "Failed" ? <span className="text-red-700">{formatTime(l.completedAt ?? l.lastEventAt)} ({COMPLETE_KO[l.completeType ?? ""] ?? "실패"})</span> : l.completedAt ? `${formatTime(l.completedAt)}${l.completeType ? ` (${COMPLETE_KO[l.completeType] ?? l.completeType})` : ""}` : l.cancelledAt ? `취소 ${formatTime(l.cancelledAt)}` : "-"}</td>
                         <td className={wait !== null && !l.completedAt && !l.cancelledAt ? "text-amber-700" : l.status === "Failed" ? "text-gray-400" : ""}>{wait === null ? "-" : formatDurationMin(Math.max(0, Math.round(wait)))}</td>
-                        <td className="text-xs max-w-[260px]">{l.mode === "Call" ? <span className="text-gray-400">호출은 알리지 않음</span> : l.notifiedAt ? <span title={l.notifyResult ?? ""}>{formatTime(l.notifiedAt)} · {l.notifyResult}</span> : <span className="text-gray-400">{l.arrivedAt ? (l.notifyResult ?? "보내지 않음") : "도착 전"}</span>}</td>
+                        <td className="text-xs min-w-[160px] max-w-[260px]">{l.mode === "Call" ? <span className="text-gray-400">호출은 알리지 않음</span> : l.notifiedAt ? <span title={l.notifyResult ?? ""}>{formatTime(l.notifiedAt)} · {l.notifyResult}</span> : <span className="text-gray-400">{l.arrivedAt ? (l.notifyResult ?? "보내지 않음") : "도착 전"}</span>}</td>
                       </tr>
                     );
                   })}
@@ -143,7 +154,7 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
         </Card>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-4 mt-4">
+      <div className="grid lg:grid-cols-3 gap-4 mt-4 items-start">
         <Card title="배송 보내기 · 이동" className="lg:col-span-2">
           <DispatchPanel presets={presets.map((p) => ({ id: p.id, siteId: p.siteId, name: p.name, trays: p.trays, sort: p.sort, executeTask: p.executeTask }))} robots={v.dispatchable.map((r) => ({ id: r.id, name: r.name, siteId: r.siteId!, destinations: r.destinations.map((d) => d.name), busy: (r.lastState as { robotState?: string } | null)?.robotState === "BUSY" }))} users={v.users.map((u) => ({ id: u.id, name: u.name }))} contacts={v.contacts} />
           {v.robots.some((r) => r.siteId && !v.dispatchable.some((x) => x.id === r.id)) && <p className="text-xs text-amber-700 mt-2">사업장의 원격 제어가 꺼져 있으면 지시할 수 없습니다(관리 설정 → 원격 제어).</p>}
@@ -152,7 +163,7 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
           {v.orders.length === 0 ? (
             <Empty>Wide One에서 보낸 지시가 없습니다.</Empty>
           ) : (
-            <ul className="divide-y text-xs">
+            <ul className="divide-y text-xs max-h-[24rem] overflow-y-auto pr-1">
               {v.orders.map((o) => (
                 <li key={o.id} className="py-1.5">
                   <div className="flex items-center gap-1">
@@ -212,11 +223,11 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
               </div>
               <div className="flex justify-between text-[10px] text-gray-500"><span>{stats.daily[0]?.date.slice(5)}</span><span>{stats.daily[stats.daily.length - 1]?.date.slice(5)}</span></div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="data">
+            <div className="overflow-auto max-h-80">
+              <table className="data [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:bg-white">
                 <thead><tr><th>목적지</th><th className="text-right">건</th><th className="text-right">이동</th><th className="text-right">수령 대기</th><th className="text-right">실패</th><th className="text-right">취소</th></tr></thead>
                 <tbody>
-                  {stats.destinations.slice(0, 15).map((d) => (
+                  {stats.destinations.map((d) => (
                     <tr key={d.destination}><td>{d.destination}</td><td className="text-right">{d.count}</td><td className="text-right">{d.avgTravelMin === null ? "-" : `${d.avgTravelMin}분`}</td><td className="text-right">{d.avgWaitMin === null ? "-" : `${d.avgWaitMin}분`}</td><td className="text-right">{d.failed || "-"}</td><td className="text-right">{d.cancels || "-"}</td></tr>
                   ))}
                 </tbody>
@@ -228,7 +239,15 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
 
       {v.sites.length > 0 && (
         <Card title="받는 사람 명부 (이름으로 배송·문자 알림)" className="mt-4">
-          <ContactsPanel sites={v.sites.map((s) => ({ id: s.id, name: s.name }))} contacts={v.contacts} destinationsBySite={destinationsBySite} />
+          <div className="max-h-[32rem] overflow-y-auto pr-1">
+            <ContactsPanel sites={v.sites.map((s) => ({ id: s.id, name: s.name }))} contacts={v.contacts} destinationsBySite={destinationsBySite} />
+          </div>
+        </Card>
+      )}
+
+      {v.admin && (
+        <Card title="배송 설정" className="mt-4">
+          <EmergencyStopToggle hidden={v.hideEmergencyStop} />
         </Card>
       )}
 
@@ -237,7 +256,9 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
           {v.sites.length === 0 ? (
             <Empty>사업장이 없습니다.</Empty>
           ) : (
-            <RecipientsEditor sites={v.sites.map((s) => ({ id: s.id, name: s.name }))} users={v.users} rows={v.recipients.map((r) => ({ id: r.id, siteId: r.siteId, destination: r.destination, userIds: r.userIds, channels: r.channels, enabled: r.enabled }))} destinationsBySite={destinationsBySite} />
+            <div className="max-h-[32rem] overflow-y-auto pr-1">
+              <RecipientsEditor sites={v.sites.map((s) => ({ id: s.id, name: s.name }))} users={v.users} rows={v.recipients.map((r) => ({ id: r.id, siteId: r.siteId, destination: r.destination, userIds: r.userIds, channels: r.channels, enabled: r.enabled }))} destinationsBySite={destinationsBySite} />
+            </div>
           )}
           <p className="text-xs text-gray-500 mt-2">「* 기본 수신자」는 목적지 설정이 없는 배송과 로봇 막힘·오류 알림을 받습니다. 앱 푸시는 Wide One 앱에 로그인한 직원만, 카카오톡은 내 계정에서 카카오를 연결한 직원만 받습니다. 메일은 계정 메일 주소로 갑니다.</p>
         </Card>

@@ -2,7 +2,7 @@ import { and, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm
 import type { User } from "@/lib/domain/types";
 import { accessibleSiteIds, assertActive, assertAdmin, isCustomer } from "@/lib/auth/authz";
 import { getDb, schema } from "@/lib/db/client";
-import { listUsers } from "@/lib/db/repo";
+import { listUsers, loadSettings } from "@/lib/db/repo";
 import { deliver, type Message } from "@/lib/notify/notifier";
 import { hasActiveDevice } from "@/lib/notify/push";
 import { maskPhone, normalizePhone, smsConfig, solapiConfig } from "@/lib/notify/solapi";
@@ -289,8 +289,12 @@ async function applyAgentNotify(n: AgentNotify, occurredAt: string): Promise<voi
     // 막힘: 시작 시각만 기록(알림은 checkStuckRobots 가 stuckMinutes 뒤에). 다른 상태가 오면 해제.
     if (st === "Stuck") Object.assign(patch, prev.moveState === "Stuck" && prev.stuckSince ? {} : { stuckSince: occurredAt, stuckNotified: false });
     else Object.assign(patch, { stuckSince: null, stuckNotified: false });
+    // 비상정지 버튼만 눌린 '오류'는 현장의 일상 조작 → 설정(기본 숨김)이면 알리지 않고 표시도 '비상정지'로 따로 둔다
+    const estopOnly = st === "Error" && isEmergencyStopOnly(d.errors);
+    patch.emergencyStop = estopOnly;
+    const hideEstop = estopOnly && (await loadSettings()).deliveryHideEmergencyStop;
     // 운행 오류: 이 오류 상황에서 처음일 때 바로 알림
-    if (st === "Error" && prev.moveState !== "Error") {
+    if (st === "Error" && (prev.moveState !== "Error" || prev.emergencyStop === true) && !hideEstop) {
       const errs = ((d.errors as { errorType?: string; detail?: string }[] | undefined) ?? []).map((e) => [e.errorType, e.detail].filter(Boolean).join(": ")).join(", ");
       patch.problemResult = await notifyRobotProblem(robot as { id: string; name: string; siteId: string | null }, "ERROR", occurredAt, errs);
     }
@@ -301,6 +305,22 @@ async function applyAgentNotify(n: AgentNotify, occurredAt: string): Promise<voi
   else return;
   // 오프라인 알림은 '수신'으로 치지 않는다(지시 차단 기준인 마지막 수신 시각을 늘리지 않음)
   await db.update(schema.deliveryRobots).set({ lastState: { ...prev, ...patch }, ...(patch.online === false ? {} : { lastSeenAt: nowIso() }) }).where(eq(schema.deliveryRobots.id, robot.id));
+}
+
+/** 이동 상태 오류가 비상정지 버튼(EmergencyKeyPressed)뿐인지. */
+export function isEmergencyStopOnly(errors: unknown): boolean {
+  const list = Array.isArray(errors) ? (errors as { detail?: string; errorType?: string }[]) : [];
+  return list.length > 0 && list.every((e) => /emergency/i.test(String(e?.detail ?? "")) || /emergency/i.test(String(e?.errorType ?? "")));
+}
+
+/** 배송 설정: 비상정지 버튼 숨김(본사 관리자). */
+export async function setDeliveryHideEmergencyStop(user: User, value: boolean): Promise<void> {
+  assertActive(user);
+  assertAdmin(user);
+  const db = getDb();
+  await loadSettings(db);
+  await db.update(schema.appSettings).set({ deliveryHideEmergencyStop: value }).where(eq(schema.appSettings.id, "default"));
+  await audit(user, { siteId: null, robotId: null, action: "SETTINGS:DELIVERY_HIDE_ESTOP", params: { value }, result: "OK", detail: null, vendorTraceId: null });
 }
 
 /** 작업 상태(notifyRobotTaskState)로 배송 기록을 만드는 작업 종류. */
@@ -586,7 +606,8 @@ export async function getDeliveryView(user: User, opts: { siteId?: string; days?
   const dispatchable = robots.filter((r) => r.active && r.siteId && remoteOn.has(r.siteId) && (admin || user.role === "SITE_MANAGER"));
   // 받는 사람 명부(번호는 가려서). 접근 가능한 사업장만.
   const contacts = (await db.select().from(schema.deliveryContacts).where(inArray(schema.deliveryContacts.siteId, ids.length ? ids : ["-"])).orderBy(schema.deliveryContacts.name)).map((c) => ({ id: c.id, siteId: c.siteId, name: c.name, floor: c.floor, dept: c.dept, phoneMasked: maskPhone(c.phone), ext: c.ext, destination: c.destination, active: c.active }));
-  return { mode: agentMode(), robots, legs, recipients, sites, users, remindMinutes: remindMinutes(), stuckMinutes: stuckMinutes(), admin, orders, dispatchable, contacts };
+  const hideEmergencyStop = (await loadSettings(db)).deliveryHideEmergencyStop;
+  return { mode: agentMode(), robots, legs, recipients, sites, users, remindMinutes: remindMinutes(), stuckMinutes: stuckMinutes(), admin, orders, dispatchable, contacts, hideEmergencyStop };
 }
 
 export async function setDeliveryRobotSite(user: User, robotId: string, siteId: string | null): Promise<void> {

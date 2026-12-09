@@ -520,6 +520,13 @@ export async function setDeliveryRobotSiteAction(robotId: string, siteId: string
     return { message: siteId ? "로봇의 사업장을 지정했습니다." : "사업장 지정을 해제했습니다." };
   });
 }
+export async function deliveryHideEmergencyStopAction(value: boolean): Promise<ActionResult> {
+  return run(async () => {
+    await deliverySvc.setDeliveryHideEmergencyStop(await getCurrentUser(), value);
+    revalidatePath("/delivery");
+    return { message: value ? "비상정지 버튼 알림·표시를 숨깁니다." : "비상정지 버튼도 운행 오류로 알리고 표시합니다." };
+  });
+}
 export async function saveDeliveryRecipientsAction(input: { siteId: string; destination: string; userIds: string[]; channels: ("PUSH" | "EMAIL" | "KAKAO" | "TEAMS")[]; enabled?: boolean }): Promise<ActionResult> {
   return run(async () => {
     await deliverySvc.saveDeliveryRecipients(await getCurrentUser(), input);

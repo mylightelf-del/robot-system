@@ -694,6 +694,8 @@ export const appSettings = pgTable("app_settings", {
   commandExpiryMinutes: integer().notNull().default(5),
   commandAcceptedTimeoutSeconds: integer().notNull().default(60),
   staleThresholdMinutes: integer().notNull().default(15),
+  // 배송로봇 비상정지 버튼(EmergencyKeyPressed)은 현장에서 일상적으로 누른다(사용자 2026-12-09) → 기본 숨김: 운행 오류 알림·'이상' 표시를 하지 않는다
+  deliveryHideEmergencyStop: boolean().notNull().default(true),
 });
 
 /** 제조사 콜백(Webhook) 원문 보관 + 비동기 처리 상태. 중복 키로 재시도 중복을 막는다. */

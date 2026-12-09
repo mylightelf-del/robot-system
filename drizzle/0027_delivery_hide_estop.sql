@@ -1,0 +1,1 @@
+ALTER TABLE "app_settings" ADD COLUMN "delivery_hide_emergency_stop" boolean DEFAULT true NOT NULL;

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { AgentClient, AgentCommander } from "@/lib/delivery/agent";
 import { agentMockState, agentMockTransport, MOCK_DEVICE_ID, MOCK_ROBOT } from "@/lib/delivery/mock";
-import { callDeliveryRobot, checkStuckRobots, closeStaleLegs, deliveryStatsRange, deleteDeliveryPreset, dispatchDelivery, getDeliveryHealth, getDeliveryStats, getDeliveryView, listDeliveryPresets, recordDeliverySync, saveDeliveryPreset, sendDeliveryPreset, ingestAgentNotify, processDeliveryEvents, saveDeliveryRecipients, sendDeliveryReminders, setDeliveryRobotSite, syncDeliveryCatalog, syncDeliveryState } from "@/lib/services/delivery";
+import { setDeliveryHideEmergencyStop, callDeliveryRobot, checkStuckRobots, closeStaleLegs, deliveryStatsRange, deleteDeliveryPreset, dispatchDelivery, getDeliveryHealth, getDeliveryStats, getDeliveryView, listDeliveryPresets, recordDeliverySync, saveDeliveryPreset, sendDeliveryPreset, ingestAgentNotify, processDeliveryEvents, saveDeliveryRecipients, sendDeliveryReminders, setDeliveryRobotSite, syncDeliveryCatalog, syncDeliveryState } from "@/lib/services/delivery";
 import { POST as notifyPOST } from "@/app/api/webhooks/pudu-agent/route";
 import { getDb, resetAndSeed, schema, user } from "./helpers";
 
@@ -214,6 +214,29 @@ describe("배송 도착 알림(모의 에이전트)", () => {
       const logs = await db().select().from(schema.notificationLogs).where(eq(schema.notificationLogs.kind, "DELIVERY"));
       expect(logs.filter((l) => l.refId?.includes(":STUCK:")).length).toBe(1);
       expect(logs.filter((l) => l.refId?.includes(":ERROR:")).length).toBe(1);
+    });
+    it("비상정지 버튼(EmergencyKeyPressed)만 눌린 오류: 기본은 알리지 않고, 설정을 끄면 운행 오류로 알린다", async () => {
+      const hq = await setup();
+      await saveDeliveryRecipients(hq, { siteId: "site-01", destination: "*", userIds: ["u-hq"], channels: ["EMAIL"] });
+      const estop = { state: "Error", errors: [{ level: "Event", detail: "EmergencyKeyPressed", errorType: "WheelErrorRight" }] };
+      const t = Date.now() - 5 * 60_000;
+      await ingestAgentNotify({ msgId: "es1", msgType: "notifyRobotMoveState", robotId: MOCK_ROBOT.id, timestamp: t, data: estop });
+      await processDeliveryEvents();
+      const errLogs = async () => (await db().select().from(schema.notificationLogs).where(eq(schema.notificationLogs.kind, "DELIVERY"))).filter((l) => l.refId?.includes(":ERROR:")).length;
+      expect(await errLogs()).toBe(0);
+      const r = (await db().query.deliveryRobots.findFirst({ where: eq(schema.deliveryRobots.agentRobotId, MOCK_ROBOT.id) }))!;
+      expect(r.lastState).toMatchObject({ moveState: "Error", emergencyStop: true });
+      // 비상정지 중 진짜 오류가 오면 알린다
+      await ingestAgentNotify({ msgId: "es2", msgType: "notifyRobotMoveState", robotId: MOCK_ROBOT.id, timestamp: t + 10_000, data: { state: "Error", errors: [{ errorType: "LaserError", detail: "레이저 이상" }] } });
+      await processDeliveryEvents();
+      expect(await errLogs()).toBe(1);
+      // 설정을 끄면 비상정지도 운행 오류로 알린다
+      await setDeliveryHideEmergencyStop(hq, false);
+      await ingestAgentNotify({ msgId: "es3", msgType: "notifyRobotMoveState", robotId: MOCK_ROBOT.id, timestamp: t + 20_000, data: { state: "Moving" } });
+      await ingestAgentNotify({ msgId: "es4", msgType: "notifyRobotMoveState", robotId: MOCK_ROBOT.id, timestamp: t + 30_000, data: estop });
+      await processDeliveryEvents();
+      expect(await errLogs()).toBe(2);
+      await expect(setDeliveryHideEmergencyStop(await user("u-site-a"), true)).rejects.toThrow();
     });
   });
 
