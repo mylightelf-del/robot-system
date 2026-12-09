@@ -210,6 +210,13 @@ describe("사업장·층·지도 관리(운영 준비)", () => {
     expect(after.floorId).toBe("site-01-f1"); // 등록 층은 그대로
     expect(state.execCalls.length).toBe(0); // 로봇에 명령 없음
 
+    // 클라우드에 그림이 없는(또는 상세 조회가 안 되는) 지도는 층을 만들지 않는다
+    const floorsBefore = (await db().select().from(schema.floors)).length;
+    state.mapName = "2#0#other";
+    await syncPuduStatus(new PuduAdapter(api));
+    await syncPuduFloorMaps();
+    expect((await db().select().from(schema.floors)).length).toBe(floorsBefore);
+
     // 원래 지도로 돌아오면 원래 층에 보인다
     state.mapName = "1#1#lobby";
     await syncPuduStatus(new PuduAdapter(api));

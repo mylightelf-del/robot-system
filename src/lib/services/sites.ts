@@ -318,7 +318,7 @@ export function puduFloorName(mapName: string): string {
  * - 이 시스템의 층·지도만 바꾼다. 로봇의 등록 층·로봇 자체 지도는 바꾸지 않는다(로봇은 지금 쓰는 지도의 층에 보인다).
  * 대상: 상태 동기화가 '지도 불일치'(mapVersionId = "pudu:<이름>")로 남긴 로봇.
  */
-export async function syncPuduFloorMaps(): Promise<{ ok: boolean; detail: string; imported: number }> {
+export async function syncPuduFloorMaps(): Promise<{ ok: boolean; detail: string; imported: number; pending: string[] }> {
   const db = getDb();
   const actor: MapActor = { id: "system", name: "시스템(PUDU 지도 자동 가져오기)" };
   const rows = await db
@@ -327,6 +327,7 @@ export async function syncPuduFloorMaps(): Promise<{ ok: boolean; detail: string
     .innerJoin(schema.robotStatus, eq(schema.robotStatus.robotId, schema.robots.id))
     .where(and(eq(schema.robots.vendor, "PUDU"), eq(schema.robots.active, true), sql`${schema.robotStatus.mapVersionId} like 'pudu:%'`));
   const notes: string[] = [];
+  const pending: string[] = [];
   let imported = 0;
   const done = new Set<string>();
   for (const { robot, mapVersionId } of rows) {
@@ -339,6 +340,13 @@ export async function syncPuduFloorMaps(): Promise<{ ok: boolean; detail: string
       const maps = floors.length ? await db.select().from(schema.mapVersions).where(inArray(schema.mapVersions.id, floors.map((f) => f.currentMapVersionId))) : [];
       const mapOf = (f: { currentMapVersionId: string }) => maps.find((m) => m.id === f.currentMapVersionId);
       if (floors.some((f) => mapOf(f)?.vendor === "PUDU" && mapOf(f)?.vendorMapName === mapName)) continue; // 이미 있음(다음 상태 동기화 때 그 층에 그려진다)
+      const shop = robot.vendorMeta?.shopId ? String(robot.vendorMeta.shopId) : (await puduContextForSite(robot.siteId)).shopId;
+      // 클라우드에 지도 그림이 없으면(로봇에만 있는 지도 — 실측: url 없음·크기 0) 층을 만들지 않는다. 클라우드에 올라오면 다음 동기화 때 들어온다.
+      const detail = await createPuduApi().mapDetail(shop, mapName);
+      if (!detail?.url || !detail.width || !detail.height || !detail.resolution) {
+        pending.push(puduFloorName(mapName));
+        continue;
+      }
       const home = floors.find((f) => f.id === robot.floorId);
       const name = puduFloorName(mapName);
       let floorId: string;
@@ -357,7 +365,6 @@ export async function syncPuduFloorMaps(): Promise<{ ok: boolean; detail: string
           });
         }
       }
-      const shop = robot.vendorMeta?.shopId ? String(robot.vendorMeta.shopId) : undefined;
       const r = await importPuduMapAs(actor, floorId, mapName, shop);
       imported += 1;
       notes.push(`${name}: 가져옴 v${r.version}`);
@@ -365,7 +372,8 @@ export async function syncPuduFloorMaps(): Promise<{ ok: boolean; detail: string
       notes.push(`${mapName}: 실패 — ${(e as Error).message}`);
     }
   }
-  return { ok: !notes.some((n) => n.includes("실패")), detail: `PUDU 지도별 층: 가져옴 ${imported}${notes.length ? ` · ${notes.join(" / ")}` : ""}`.slice(0, 900), imported };
+  if (pending.length) notes.push(`클라우드에 지도 그림이 없어 대기 ${pending.length}개(${pending.join(", ")}) — 로봇에서 지도를 클라우드로 올려야 함`);
+  return { ok: !notes.some((n) => n.includes("실패")), detail: `PUDU 지도별 층: 가져옴 ${imported}${notes.length ? ` · ${notes.join(" / ")}` : ""}`.slice(0, 900), imported, pending };
 }
 
 /**
