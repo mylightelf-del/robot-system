@@ -136,7 +136,10 @@ export function RowsCard({ initial, puduRobots }: { initial: Row[]; puduRobots: 
                         <input className={`${small} w-20`} placeholder="번호판" value={String(id.plate ?? "")} onChange={(e) => set(i, [site, zone, robot, src, { ...id, plate: e.target.value }, o])} />
                       </span>
                     ) : (
-                      <input className={`${small} w-24`} placeholder="장치 이름(예: CG_1)" value={String(id.deviceName ?? "")} onChange={(e) => set(i, [site, zone, robot, src, { deviceName: e.target.value }, o])} />
+                      <span className="inline-flex gap-1">
+                        <input className={`${small} w-24`} placeholder="표기 이름(예: CG_1)" value={String(id.deviceName ?? "")} onChange={(e) => set(i, [site, zone, robot, src, { ...id, deviceName: e.target.value }, o])} />
+                        <input className={`${small} w-36`} placeholder="일련번호(SN)" title="BIB 앱의 기기 일련번호. 있으면 이름 대신 이것으로 찾습니다(앱에서 이름을 바꿔도 안전)." value={String(id.deviceSn ?? "")} onChange={(e) => set(i, [site, zone, robot, src, { ...id, deviceSn: e.target.value }, o])} />
+                      </span>
                     )}
                   </td>
                   <td>

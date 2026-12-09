@@ -177,7 +177,7 @@ export function morning(state: FollowupState, cfg: FollowupConfig, data: Collect
   const rows: Row[] = cfg.rows.filter((r) => !rowSkipped(r[5], start, end)).map(([site, zone, robot, src, ident]) => {
     let notes: Note[] | null = null;
     if (!(src in data.errors)) {
-      if (src === "bib") notes = judgeBib(String(ident.deviceName), data.bib?.tasks ?? [], data.bib?.alarms ?? [], start, end, j);
+      if (src === "bib") notes = judgeBib({ name: String(ident.deviceName ?? ""), sn: ident.deviceSn ? String(ident.deviceSn) : undefined }, data.bib?.tasks ?? [], data.bib?.alarms ?? [], start, end, j);
       else if (src === "cz") notes = judgeCz(String(ident.plate), data.cz?.[String(ident.deviceId)] ?? [], start, end, j);
       else notes = judgePudu(String(ident.name), data.pudu ?? { robots: [], runs: [], incidents: [] }, start, end, j);
     }

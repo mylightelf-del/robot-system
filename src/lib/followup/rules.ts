@@ -78,6 +78,11 @@ export function periodDefault(today: string): { start: string; end: string } {
 // ------------------------------------------------------------------ BIB(계정 수집 형식)
 export interface BibTask {
   deviceName: string;
+  /** 기기 일련번호 — 앱에서 이름을 바꿔도 그대로(2026-11-25 CG_2→CG_건식, CG_1→CG_습식 이름 변경으로 이름 대조가 끊긴 뒤 이것으로 찾는다) */
+  deviceSn?: string;
+  /** 시작·끝 시각(ISO, 중국 시간 +08:00). startTimeStr 은 한국시간 문자열("… UTC+9:00") */
+  startTime?: string;
+  endTime?: string;
   taskName: string;
   startTimeStr: string;
   endTimeStr?: string | null;
@@ -85,14 +90,40 @@ export interface BibTask {
 }
 export interface BibAlarm {
   deviceName?: string;
+  deviceSn?: string;
   errorCode: string | number;
   eventName: string;
+  /** 중국 시간(+08:00) ISO — 한국시간으로 바꿔 쓴다 */
   createTime: string;
 }
 
-export function judgeBib(dev: string, tasks: BibTask[], alarms: BibAlarm[], start: string, end: string, j: JudgeConfig = DEFAULT_JUDGE): Note[] {
-  const my = tasks.filter((t) => t.deviceName === dev).sort((a, b) => a.startTimeStr.localeCompare(b.startTimeStr));
-  const al = alarms.filter((a) => a.deviceName === dev).sort((a, b) => a.createTime.localeCompare(b.createTime));
+/** BIB 시각 → 한국시간 "YYYY-MM-DD HH:MM:SS". 시간대(+08:00·Z)가 붙은 ISO 는 바꾸고, 없으면 이미 한국시간으로 본다. */
+export function bibKst(s: string | null | undefined): string {
+  if (!s) return "";
+  if (/(Z|[+-]\d{2}:?\d{2})$/.test(s.trim()) && s.includes("T")) return kstString(s);
+  return s.replace("T", " ").replace(/\s*UTC.*$/, "").slice(0, 19);
+}
+
+/** BIB 로봇 찾기: 일련번호가 있으면 일련번호로, 없으면 이름으로. dev 문자열은 이름(이슈 키에도 쓰는 표기). */
+export type BibDevice = string | { name: string; sn?: string };
+
+export function judgeBib(dev: BibDevice, tasks: BibTask[], alarms: BibAlarm[], start: string, end: string, j: JudgeConfig = DEFAULT_JUDGE): Note[] {
+  const name = typeof dev === "string" ? dev : dev.name;
+  const sn = typeof dev === "string" ? "" : (dev.sn ?? "").trim();
+  const mine = (x: { deviceName?: string; deviceSn?: string }) => (sn ? x.deviceSn === sn : x.deviceName === name);
+  const inPeriod = (k: string) => start <= k.slice(0, 10) && k.slice(0, 10) <= end;
+  // 시각은 모두 한국시간으로 바꾸고, 기간 밖은 뺀다(조회 결과에 앞뒤 날짜가 섞여 오는 경우 대비).
+  const my = tasks
+    .filter(mine)
+    .map((t) => ({ ...t, startTimeStr: t.startTime ? bibKst(t.startTime) : bibKst(t.startTimeStr), endTimeStr: t.endTime ? bibKst(t.endTime) : bibKst(t.endTimeStr) }))
+    .filter((t) => inPeriod(t.startTimeStr))
+    .sort((a, b) => a.startTimeStr.localeCompare(b.startTimeStr));
+  const al = alarms
+    .filter(mine)
+    .map((a) => ({ ...a, createTime: bibKst(a.createTime) }))
+    .filter((a) => inPeriod(a.createTime))
+    .sort((a, b) => a.createTime.localeCompare(b.createTime));
+  const dev_ = name;
   const notes: Note[] = [];
   // 경보: 같은 경보명은 기간 내 1줄(횟수 표기)
   const groups = new Map<string, BibAlarm[]>();
@@ -104,7 +135,7 @@ export function judgeBib(dev: string, tasks: BibTask[], alarms: BibAlarm[], star
     const { errorCode: code, eventName: name } = lst[0];
     const cnt = lst.length > 1 ? ` (${lst.length}회)` : "";
     const txt = `경보 ${tl(lst[0].createTime, start, end)} ${name}${cnt}`;
-    notes.push(isOps(name, j.opsKeywords) ? note(txt, "ops") : note(txt, "fault", `bib|${dev}|ALARM${code}`, `경보: ${name}`));
+    notes.push(isOps(name, j.opsKeywords) ? note(txt, "ops") : note(txt, "fault", `bib|${dev_}|ALARM${code}`, `경보: ${name}`));
   }
   // 작업 실패·부분 성공: 작업 시간대의 경보로 원인 판단
   for (const t of my) {
@@ -118,7 +149,7 @@ export function judgeBib(dev: string, tasks: BibTask[], alarms: BibAlarm[], star
     const txt = `${tl(t.startTimeStr, start, end)} ${t.taskName} ${BIB_RESULT[t.executeResult]}`;
     if (inwin.length && inwin.every((a) => isOps(a.eventName, j.opsKeywords))) notes.push(note(`${txt} (원인: ${inwin[0].eventName})`, "ops"));
     else if (inwin.length) notes.push(note(`${txt} (원인 경보: ${inwin[0].eventName})`, "fault-linked"));
-    else if (j.bibTaskFailFault) notes.push(note(txt, "fault", `bib|${dev}|TASKFAIL`, "작업 실패(경보 없음)"));
+    else if (j.bibTaskFailFault) notes.push(note(txt, "fault", `bib|${dev_}|TASKFAIL`, "작업 실패(경보 없음)"));
     else notes.push(note(txt, "ops"));
   }
   if (!my.length && !al.length && dateRange(start, end).some((d) => !(j.noRunDays.bib ?? []).includes(weekdayMon0(d)))) notes.unshift(note("운행 기록 없음", "norun"));

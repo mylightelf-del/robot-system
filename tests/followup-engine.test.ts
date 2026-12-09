@@ -47,6 +47,26 @@ describe("판정 규칙", () => {
     expect(judgeBib("CG_2", [], [], "2026-11-30", "2026-11-30")[0].text).toBe("운행 기록 없음");
   });
 
+  it("BIB: 일련번호로 찾기(앱에서 이름이 바뀌어도), 경보 시각 중국 시간 → 한국시간, 기간 밖 제외", () => {
+    // 2026-11-25 무렵 앱 이름 CG_2 → CG_건식. 설정은 옛 표기 CG_2 + 일련번호.
+    const alarms = [
+      { deviceName: "CG_건식", deviceSn: "SN-A", errorCode: 7, eventName: "서보 통신 시간 초과", createTime: "2026-11-30T09:30:45.000+08:00" },
+      { deviceName: "CG_건식", deviceSn: "SN-A", errorCode: 8, eventName: "모터 과전류", createTime: "2026-11-29T22:00:00.000+08:00" }, // 한국 11/29 23:00 → 기간 밖
+      { deviceName: "CG_습식", deviceSn: "SN-B", errorCode: 7, eventName: "서보 통신 시간 초과", createTime: "2026-11-30T09:00:00.000+08:00" },
+    ];
+    const tasks = [
+      { deviceName: "CG_건식", deviceSn: "SN-A", taskName: "4F 진공", startTime: "2026-11-30T12:00:00.000+08:00", endTime: "2026-11-30T12:30:00.000+08:00", startTimeStr: "2026-11-30 13:00:00 UTC+9:00", endTimeStr: "2026-11-30 13:30:00 UTC+9:00", executeResult: 1 },
+      { deviceName: "CG_건식", deviceSn: "SN-A", taskName: "4F 진공", startTimeStr: "2026-11-29 13:00:00 UTC+9:00", endTimeStr: "2026-11-29 13:30:00 UTC+9:00", executeResult: 2 }, // 전날 → 제외
+    ];
+    const n = judgeBib({ name: "CG_2", sn: "SN-A" }, tasks, alarms, "2026-11-30", "2026-11-30");
+    expect(n.map((x) => [x.kind, x.text])).toEqual([["fault", "경보 10:30 서보 통신 시간 초과"]]);
+    expect(n[0].key).toBe("bib|CG_2|ALARM7"); // 이슈 키는 설정 표기 그대로(이어받기)
+    // 이름만 있으면 옛 이름으로는 못 찾아 운행 기록 없음(이번 문제의 재현)
+    expect(judgeBib("CG_2", tasks, alarms, "2026-11-30", "2026-11-30")[0].text).toBe("운행 기록 없음");
+    // 작업만 있고 경보·실패 없으면 정상(빈 목록)
+    expect(judgeBib({ name: "CG_2", sn: "SN-A" }, tasks, [], "2026-11-30", "2026-11-30")).toEqual([]);
+  });
+
   it("CZ: 비정상 종료는 사유로 키, 운영 사유·수동 중지 구분, 토요일은 운행 없음 아님", () => {
     const ms = (h: number) => new Date(`2026-11-30T${String(h).padStart(2, "0")}:00:00+09:00`).getTime();
     const n = judgeCz("L4-T1", [
