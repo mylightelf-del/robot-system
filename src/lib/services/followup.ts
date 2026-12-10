@@ -362,6 +362,55 @@ export async function runFollowupStage(stage: Stage, opts: { today?: string; mod
 const stripBody = (d: Draft) => ({ ...d, body: d.body }); // 본문은 화면 미리보기에 쓴다(DB 에만 — 공개 로그에 출력하지 않음)
 
 /** 워커: 1분마다. 월~금 정해진 시각이 지났고 오늘 그 단계가 아직이면 실행(3시간 지나면 건너뜀). */
+/**
+ * 지난 기간 문의(수동): 정기 07시가 놓친 기간(예: 로봇 이름 변경으로 「운행 기록 없음」이던 날)의 고장을
+ * 한 로봇사·지정 로봇만 다시 판정해 이슈 등록 + 로봇사 문의 메일(기본 초안). Teams 게시·현장 메일·다른 업체 상태는 건드리지 않는다.
+ * robots 는 설정 줄의 로봇 표기(3번째 칸) 또는 식별자 이름(deviceName·plate·name) 중 하나와 같으면 대상.
+ */
+export async function followupAskPast(opts: { source: Source; start: string; end: string; robots?: string[]; mode?: "draft" | "send"; today?: string }): Promise<{ message: string; issues: { id: string; title: string; recur: boolean }[] }> {
+  const s = await getFollowupSettings();
+  const today = opts.today ?? kstToday();
+  if (!(opts.start <= opts.end && opts.end < today)) throw new ValidationError("기간은 어제 이전이어야 합니다");
+  const want = new Set(opts.robots ?? []);
+  const rows = s.rows.filter((r) => r[3] === opts.source && (!want.size || want.has(r[2]) || Object.values(r[4]).some((v) => want.has(String(v)))));
+  if (!rows.length) throw new ValidationError("대상 로봇이 설정에 없습니다");
+  const vendor = s.vendors[opts.source];
+  if (!vendor || vendor.enabled === false) throw new ValidationError("로봇사 설정이 없습니다");
+  const cfg: FollowupSettings = { ...s, rows, vendors: { [opts.source]: vendor } as FollowupSettings["vendors"], siteContacts: {} };
+  const data = await collectAll(cfg, opts.start, opts.end);
+  if (data.errors[opts.source]) throw new ValidationError(`데이터 미확보: ${data.errors[opts.source]}`);
+  const state = await getFollowupState();
+  const work = structuredClone(state);
+  const m = morning(work, cfg, data, today, opts.start, opts.end);
+  const d = m.drafts.find((x) => x.kind === "vendor" && x.vendor === opts.source);
+  if (!d) return { message: "고장 판정 없음 — 문의할 건이 없습니다", issues: [] };
+  // 판정 결과 중 이번 업체 이슈만 실제 상태에 반영(번호표·신규 이슈·재발생 기록). 보고서·종결 처리 등 나머지는 버린다.
+  state.seq = work.seq;
+  for (const id of d.issue_ids) {
+    const w = work.issues.find((i) => i.id === id)!;
+    const cur = state.issues.find((i) => i.id === id);
+    if (cur) Object.assign(cur, { dates: w.dates, count: w.count, recurred: w.recurred, status: w.status });
+    else state.issues.push(w);
+  }
+  const mode = opts.mode ?? "draft";
+  const port = await getMailPort();
+  const th = state.threads[opts.source];
+  const inReplyTo = d.reply_thread_id && port ? await lastMessageId(port, d.reply_thread_id, th?.message_id) : null;
+  const o = await deliver(port, mode, { vendor: d.vendor, to: d.to, cc: d.cc, subject: d.subject, body: d.body, threadId: d.reply_thread_id, inReplyTo });
+  if (o.error) throw new ValidationError(`메일 ${mode === "send" ? "발송" : "초안"} 실패: ${o.error}`);
+  for (const id of d.issue_ids) {
+    const iss = state.issues.find((i) => i.id === id);
+    if (iss) iss.asks = [...(iss.asks ?? []), { date: today, kind: iss.created === today ? "문의" : "재발생 문의", how: mode }];
+  }
+  if (o.messageId) state.threads[opts.source] = { thread_id: o.threadId ?? th?.thread_id ?? "", subject: d.subject.replace(/^(Re:\s*)+/i, ""), message_id: o.messageId };
+  await writeStore("state", state);
+  const issues = d.issue_ids.map((id) => {
+    const i = state.issues.find((x) => x.id === id)!;
+    return { id, title: i.title, recur: i.created !== today };
+  });
+  return { message: `${m.report.period} ${vendor.name} 문의 ${issues.length}건 · ${mode === "send" ? "발송" : "초안"} 완료`, issues };
+}
+
 export async function followupTick(now = new Date()): Promise<StageResult | null> {
   const s = await getFollowupSettings();
   if (s.mode === "off") return null;

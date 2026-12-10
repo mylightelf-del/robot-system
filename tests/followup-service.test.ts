@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { setFollowupHttpForTest } from "@/lib/followup/collect";
 import { setMailPortForTest, type MailMessage, type MailPort, type OutMail } from "@/lib/followup/mail";
-import { closeFollowupIssue, followupTick, getFollowupState, getFollowupView, importFollowup, runFollowupStage, saveFollowupReply, setFollowupMode, setFollowupPosterForTest } from "@/lib/services/followup";
+import { closeFollowupIssue, followupAskPast, followupTick, getFollowupState, getFollowupView, importFollowup, runFollowupStage, saveFollowupReply, setFollowupMode, setFollowupPosterForTest } from "@/lib/services/followup";
 import { getDb, resetAndSeed, schema, user } from "./helpers";
 
 /** 후속조치 서비스 — 가짜 Gmail·Teams·BIB/CZ(실제 전송 없음), PUDU 는 시험 DB. */
@@ -128,6 +128,23 @@ describe("후속조치 서비스", () => {
     expect(re.subject.startsWith("Re: ")).toBe(true);
     expect(mid.message).toContain("본인 메일 보고");
     expect(mail.sent.at(-1)!.to).toEqual([ME]);
+  });
+
+  it("지난 기간 문의(수동): 그 업체·로봇만 판정해 이슈 등록 + 로봇사 초안 1건, Teams·현장 메일 없음", async () => {
+    const r = await followupAskPast({ source: "pudu", start: "2026-11-30", end: "2026-11-30", robots: ["1F"], today: "2026-12-02" });
+    expect(r.issues).toHaveLength(1);
+    expect(r.issues[0].id).toBe("1202-01");
+    expect(mail.drafts).toHaveLength(1);
+    expect(mail.drafts[0].to).toEqual(["p@vendor-p.invalid"]);
+    expect(mail.drafts[0].text).toContain("[1202-01]");
+    expect(mail.sent).toHaveLength(0);
+    expect(posted).toHaveLength(0);
+    const st = await getFollowupState();
+    expect(st.issues[0]).toMatchObject({ id: "1202-01", vendor: "pudu", status: "문의 예정", first: "11/30" });
+    expect(st.issues[0].asks?.[0]).toMatchObject({ date: "2026-12-02", how: "draft" });
+    expect(st.threads.pudu?.message_id).toBeTruthy();
+    expect(st.reports).toEqual({}); // 보고서는 건드리지 않음
+    await expect(followupAskPast({ source: "pudu", start: "2026-12-02", end: "2026-12-02", today: "2026-12-02" })).rejects.toThrow(/어제 이전/);
   });
 
   it("초안 모드는 임시보관함에만, 설정이 덜 되면 켜지지 않음, 운영 사유 종결, 예약 시각", async () => {
