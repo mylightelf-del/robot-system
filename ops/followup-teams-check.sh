@@ -1,6 +1,7 @@
 # 후속조치 Teams 게시 진단: 웹훅 설정 여부·호스트(주소 전체는 출력 안 함), 시험 카드 1장 게시 응답, 최근 실행 기록.
 cd /opt/robot-system
-docker compose exec -T worker npx tsx -e '
+POST=0  # 1 이면 시험 카드 게시
+docker compose exec -T -e POST=$POST worker npx tsx -e '
 (async () => {
   const { getSecret } = await import("./src/lib/followup/secrets");
   const { card, tb } = await import("./src/lib/followup/engine");
@@ -10,8 +11,8 @@ docker compose exec -T worker npx tsx -e '
     if (!u) { console.log("PUBLIC:", k, "미설정"); continue; }
     let host = "?", q = "";
     try { const x = new URL(u.trim()); host = x.host; q = [...x.searchParams.keys()].join(","); } catch { host = "URL 형식 오류"; }
-    console.log("PUBLIC:", k, "설정됨 host=" + host, "query=" + q, "길이=" + u.length, u !== u.trim() ? "(앞뒤 공백 있음)" : "", seen.has(u) ? "(" + seen.get(u) + " 와 같음)" : "");
-    if (seen.has(u)) continue;
+    console.log("PUBLIC:", k, "설정됨 host=" + host, "query=" + q, "길이=" + u.length, "지문=" + require("crypto").createHash("sha256").update(u.trim()).digest("hex").slice(0, 12), u !== u.trim() ? "(앞뒤 공백 있음)" : "", seen.has(u) ? "(" + seen.get(u) + " 와 같음)" : "");
+    if (seen.has(u) || process.env.POST !== "1") continue;
     seen.set(u, k);
     const c = card([tb("🔧 Wide One 오류 후속조치 — Teams 게시 점검(" + k + ")", { weight: "Bolder" }), tb("서버 진단 시험 게시입니다. 무시하셔도 됩니다.", { size: "Small" })]);
     const res = await fetch(u.trim(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c), signal: AbortSignal.timeout(60000) }).catch((e) => ({ status: "오류 " + e.message, headers: new Headers(), text: async () => "" }));
