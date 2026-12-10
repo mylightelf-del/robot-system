@@ -49,9 +49,10 @@ export default async function FollowupPage() {
         </Card>
         <Card title={`미처리 이슈 ${v.open.length}건`}>
           {v.open.length ? (
-            <div className="overflow-x-auto">
+            // 이슈 4건 정도 높이로 고정, 나머지는 마우스 휠로 스크롤(머리줄 고정)
+            <div className="overflow-x-auto max-h-[22rem] overflow-y-auto">
               <table className="w-full text-sm">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-white">
                   <tr className="text-left text-xs text-slate-500">
                     <th className="pr-2">관리번호</th>
                     <th className="pr-2">로봇·내용</th>
