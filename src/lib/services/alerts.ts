@@ -9,6 +9,7 @@ import { formatDateTime, nowIso } from "@/lib/util/time";
 /**
  * 운영 알림(장애 외): 워커가 10분마다 돌린다. 모두 "같은 대상에 한 번만"(notification_logs 의 kind+refId 로 판단, 억제 기록도 포함).
  * - 예정 작업 미실행: 자동 판정으로 MISSED 가 된 계획 회차(최근 MISSED_LOOKBACK_HOURS 안)를 사업장 수신자에게 통보.
+ *   판정 때 로봇이 오프라인(전원 꺼짐·통신 끊김)이면 보내지 않고 '억제: 로봇 오프라인'으로 남긴다(다시 켜져도 지난 회차를 뒤늦게 보내지 않음).
  * - 장기간 무실적: 사업장 설정 noActivityHours > 0 이면, 그 시간 동안 실적(종료 시각 기준)이 없는 사용 중인 실제 로봇을 통보. 로봇당 하루 한 번.
  * 사용 중지된 사업장·로봇은 제외한다.
  */
@@ -31,17 +32,22 @@ async function alreadyNotified(kind: "MISSED_RUN" | "NO_ACTIVITY" | "CONSUMABLE"
 export async function notifyMissedRuns(now: string = nowIso(), db: DbLike = getDb()): Promise<number> {
   const since = new Date(new Date(now).getTime() - MISSED_LOOKBACK_HOURS * 3600_000).toISOString();
   const rows = await db
-    .select({ p: schema.plannedRuns, taskName: schema.registeredTasks.name, robotName: schema.robots.name, robotActive: schema.robots.active, site: schema.sites })
+    .select({ p: schema.plannedRuns, taskName: schema.registeredTasks.name, robotName: schema.robots.name, robotActive: schema.robots.active, robotOnline: schema.robotStatus.online, site: schema.sites })
     .from(schema.plannedRuns)
     .innerJoin(schema.sites, eq(schema.sites.id, schema.plannedRuns.siteId))
     .leftJoin(schema.registeredTasks, eq(schema.registeredTasks.id, schema.plannedRuns.taskId))
     .leftJoin(schema.robots, eq(schema.robots.id, schema.plannedRuns.robotId))
+    .leftJoin(schema.robotStatus, eq(schema.robotStatus.robotId, schema.plannedRuns.robotId))
     .where(and(eq(schema.plannedRuns.status, "MISSED"), gte(schema.plannedRuns.plannedAt, since), isNull(schema.sites.retiredAt), sql`${schema.plannedRuns.reason} like '%자동 판정%'`));
   if (rows.length === 0) return 0;
   const done = await alreadyNotified("MISSED_RUN", rows.map((r) => r.p.id), null, db);
   let sent = 0;
   for (const r of rows) {
     if (done.has(r.p.id) || r.robotActive === false) continue;
+    if (r.robotOnline === false) {
+      await db.insert(schema.notificationLogs).values({ id: `ntf-${r.p.id}-offline`, at: now, channel: "EMAIL", recipient: "-", status: "SUPPRESSED", reason: "예정 작업 미실행 — 억제: 로봇 오프라인", kind: "MISSED_RUN", refId: r.p.id, incidentId: null });
+      continue;
+    }
     const setting = await getNotificationSetting(r.site.id, db);
     const tz = r.site.timezone;
     const logs = await notifyRecipients(setting, r.site.id, now, tz, { kind: "MISSED_RUN", label: "예정 작업 미실행", refId: r.p.id }, async () => ({

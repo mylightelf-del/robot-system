@@ -67,6 +67,7 @@ describe("운영 알림(미실행·무실적)·보고서 발송·구독·KPI", (
     const p2 = (await db().query.plannedRuns.findFirst({ where: eq(schema.plannedRuns.siteId, "site-02") }))!;
     await db().update(schema.plannedRuns).set({ status: "MISSED", reason: "예정 시각 ±90분 안에 실적 없음(자동 판정)", plannedAt: recent, actualRunId: null }).where(eq(schema.plannedRuns.id, p1.id));
     await db().update(schema.plannedRuns).set({ status: "MISSED", reason: "예정 시각 ±90분 안에 실적 없음(자동 판정)", plannedAt: recent, actualRunId: null }).where(eq(schema.plannedRuns.id, p2.id));
+    await db().update(schema.robotStatus).set({ online: true }).where(inArray(schema.robotStatus.robotId, [p1.robotId, p2.robotId]));
     const n = await notifyMissedRuns(now);
     expect(n).toBe(1); // site-02 는 수신자 없음 → 발송 0, 하지만 기록은 남아 다시 보지 않는다
     expect(sent).toHaveLength(1);
@@ -83,6 +84,17 @@ describe("운영 알림(미실행·무실적)·보고서 발송·구독·KPI", (
     await db().update(schema.plannedRuns).set({ status: "MISSED", reason: "(자동 판정)", plannedAt: recent }).where(eq(schema.plannedRuns.id, p3.id));
     await db().update(schema.robots).set({ active: false }).where(eq(schema.robots.id, p3.robotId));
     expect(await notifyMissedRuns(now)).toBe(0);
+    // 오프라인 로봇의 회차는 보내지 않고 억제 기록만 남긴다 → 다시 온라인이 돼도 뒤늦게 보내지 않음
+    const p4 = (await db().select().from(schema.plannedRuns).where(and(eq(schema.plannedRuns.siteId, "site-01"), sql`${schema.plannedRuns.id} not in (${p1.id}, ${p3.id})`, sql`${schema.plannedRuns.robotId} <> ${p3.robotId}`)).limit(1))[0];
+    await db().update(schema.plannedRuns).set({ status: "MISSED", reason: "(자동 판정)", plannedAt: recent }).where(eq(schema.plannedRuns.id, p4.id));
+    await db().update(schema.robotStatus).set({ online: false }).where(eq(schema.robotStatus.robotId, p4.robotId));
+    expect(await notifyMissedRuns(now)).toBe(0);
+    expect(sent).toHaveLength(1);
+    const off = await db().select().from(schema.notificationLogs).where(and(eq(schema.notificationLogs.kind, "MISSED_RUN"), eq(schema.notificationLogs.refId, p4.id)));
+    expect(off.map((l) => [l.status, l.reason])).toEqual([["SUPPRESSED", "예정 작업 미실행 — 억제: 로봇 오프라인"]]);
+    await db().update(schema.robotStatus).set({ online: true }).where(eq(schema.robotStatus.robotId, p4.robotId));
+    expect(await notifyMissedRuns(now)).toBe(0);
+    expect(sent).toHaveLength(1);
     // 대시보드 '오늘 할 일'에 미실행 회차가 보인다(사용 중지 로봇 포함 여부와 무관하게 회차 자체는 보임)
     const todo = await getTodo(hq);
     expect(todo.missedRuns.some((m) => m.id === p1.id)).toBe(true);
