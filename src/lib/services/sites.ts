@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { User, Vendor, MapPoint } from "@/lib/domain/types";
 import { getDb, schema } from "@/lib/db/client";
 import { getFloor } from "@/lib/db/repo";
@@ -249,11 +249,17 @@ export function polygonAreaM2(flat: number[]): number {
 export async function importPuduMap(user: User, floorId: string, mapName: string): Promise<{ mapVersionId: string; version: number; zones: number; imageStored: boolean; imageError?: string }> {
   assertActive(user);
   assertAdmin(user);
+  return importPuduMapAs(user, floorId, mapName);
+}
+
+type MapActor = Pick<User, "id" | "name">;
+
+async function importPuduMapAs(user: MapActor, floorId: string, mapName: string, shopHint?: string): Promise<{ mapVersionId: string; version: number; zones: number; imageStored: boolean; imageError?: string }> {
   const db = getDb();
   const floor = await db.query.floors.findFirst({ where: eq(schema.floors.id, floorId) });
   if (!floor) throw new NotFoundError("층을 찾을 수 없습니다.");
-  const ctx = await puduContextForFloor(floor);
-  const detail: PuduMapDetail = await createPuduApi().mapDetail(ctx.shopId, mapName);
+  const shopId = shopHint ?? (await puduContextForFloor(floor)).shopId;
+  const detail: PuduMapDetail = await createPuduApi().mapDetail(shopId, mapName);
   if (!detail?.url || !detail.width || !detail.height || !detail.resolution || !Array.isArray(detail.origin) || detail.origin.length < 2) {
     throw new ValidationError("지도 상세 응답에 이미지·크기·해상도·원점이 모두 있지 않아 가져오지 않습니다.");
   }
@@ -297,6 +303,77 @@ export async function importPuduMap(user: User, floorId: string, mapName: string
   // 이미지 자체 보관(실패해도 가져오기는 성공으로 두고 원본 URL 을 그대로 참조한다 — 관리 화면에서 다시 받기 가능)
   const stored = await storeMapImage(mapVersionId, detail.url);
   return { mapVersionId, version, zones: zoneRows.length, imageStored: stored.ok, imageError: stored.ok ? undefined : stored.error };
+}
+
+/** PUDU 지도 이름 → 층 이름: "-2#6#아산탕정지하2층_1" → "아산탕정지하2층_1"(# 앞의 층·건물 번호는 뗀다). */
+export function puduFloorName(mapName: string): string {
+  const parts = mapName.split("#").map((x) => x.trim()).filter(Boolean);
+  return (parts[parts.length - 1] ?? mapName).slice(0, 60) || mapName;
+}
+
+/**
+ * 층을 지도별로 나누기(사용자 결정 2026-12-09): PUDU 로봇이 쓰는 지도가 사업장 어느 층에도 없으면 그 지도의 층을 만들어 가져온다.
+ * - 등록 층이 아직 제조사 지도가 없는 샘플 층이면 그 층에 가져온다(층을 늘리지 않음).
+ * - 아니면 지도 이름으로 층(이름 = puduFloorName)을 찾고, 없으면 새로 만든다.
+ * - 이 시스템의 층·지도만 바꾼다. 로봇의 등록 층·로봇 자체 지도는 바꾸지 않는다(로봇은 지금 쓰는 지도의 층에 보인다).
+ * 대상: 상태 동기화가 '지도 불일치'(mapVersionId = "pudu:<이름>")로 남긴 로봇.
+ */
+export async function syncPuduFloorMaps(): Promise<{ ok: boolean; detail: string; imported: number; pending: string[] }> {
+  const db = getDb();
+  const actor: MapActor = { id: "system", name: "시스템(PUDU 지도 자동 가져오기)" };
+  const rows = await db
+    .select({ robot: schema.robots, mapVersionId: schema.robotStatus.mapVersionId })
+    .from(schema.robots)
+    .innerJoin(schema.robotStatus, eq(schema.robotStatus.robotId, schema.robots.id))
+    .where(and(eq(schema.robots.vendor, "PUDU"), eq(schema.robots.active, true), sql`${schema.robotStatus.mapVersionId} like 'pudu:%'`));
+  const notes: string[] = [];
+  const pending: string[] = [];
+  let imported = 0;
+  const done = new Set<string>();
+  for (const { robot, mapVersionId } of rows) {
+    const mapName = String(mapVersionId).slice("pudu:".length);
+    const key = `${robot.siteId}|${mapName}`;
+    if (!mapName || done.has(key)) continue;
+    done.add(key);
+    try {
+      const floors = await db.select().from(schema.floors).where(eq(schema.floors.siteId, robot.siteId));
+      const maps = floors.length ? await db.select().from(schema.mapVersions).where(inArray(schema.mapVersions.id, floors.map((f) => f.currentMapVersionId))) : [];
+      const mapOf = (f: { currentMapVersionId: string }) => maps.find((m) => m.id === f.currentMapVersionId);
+      if (floors.some((f) => mapOf(f)?.vendor === "PUDU" && mapOf(f)?.vendorMapName === mapName)) continue; // 이미 있음(다음 상태 동기화 때 그 층에 그려진다)
+      const shop = robot.vendorMeta?.shopId ? String(robot.vendorMeta.shopId) : (await puduContextForSite(robot.siteId)).shopId;
+      // 클라우드에 지도 그림이 없으면(로봇에만 있는 지도 — 실측: url 없음·크기 0) 층을 만들지 않는다. 클라우드에 올라오면 다음 동기화 때 들어온다.
+      const detail = await createPuduApi().mapDetail(shop, mapName);
+      if (!detail?.url || !detail.width || !detail.height || !detail.resolution) {
+        pending.push(puduFloorName(mapName));
+        continue;
+      }
+      const home = floors.find((f) => f.id === robot.floorId);
+      const name = puduFloorName(mapName);
+      let floorId: string;
+      if (home && !(mapOf(home)?.vendor && mapOf(home)?.imageUrl)) floorId = home.id;
+      else {
+        const same = floors.find((f) => f.name === name);
+        if (same) floorId = same.id;
+        else {
+          floorId = `${robot.siteId}-${slug(name) || newId("fl").slice(-6)}`;
+          if (floors.some((f) => f.id === floorId)) floorId = `${floorId}-${newId("x").slice(-4)}`;
+          const mapId = `${floorId}-map-v1`;
+          await db.transaction(async (tx) => {
+            await tx.insert(schema.floors).values({ id: floorId, siteId: robot.siteId, name, currentMapVersionId: mapId });
+            await tx.insert(schema.mapVersions).values({ id: mapId, floorId, version: 1, widthPx: DEFAULT_MAP_W, heightPx: DEFAULT_MAP_H, corners: null });
+            await audit(actor, { siteId: robot.siteId, robotId: null, action: "FLOOR:CREATE", params: { floorId, name, auto: true, mapName }, result: "OK", detail: null, vendorTraceId: null }, tx);
+          });
+        }
+      }
+      const r = await importPuduMapAs(actor, floorId, mapName, shop);
+      imported += 1;
+      notes.push(`${name}: 가져옴 v${r.version}`);
+    } catch (e) {
+      notes.push(`${mapName}: 실패 — ${(e as Error).message}`);
+    }
+  }
+  if (pending.length) notes.push(`클라우드에 지도 그림이 없어 대기 ${pending.length}개(${pending.join(", ")}) — 로봇에서 지도를 클라우드로 올려야 함`);
+  return { ok: !notes.some((n) => n.includes("실패")), detail: `PUDU 지도별 층: 가져옴 ${imported}${notes.length ? ` · ${notes.join(" / ")}` : ""}`.slice(0, 900), imported, pending };
 }
 
 /**

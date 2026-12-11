@@ -14,7 +14,7 @@ import { createPuduApi } from "@/lib/vendors/pudu/puduAdapter";
 import { cenobotsDryRun, cenobotsEnabled, processCenobotsEvents, syncCenobotsCatalog, syncCenobotsErrors, syncCenobotsMaps, syncCenobotsPlannedRuns, syncCenobotsReports, syncCenobotsStatus } from "./cenobots";
 import { createCenobotsApi } from "@/lib/vendors/cenobots/cenobotsAdapter";
 import { agentMode } from "@/lib/delivery/agent";
-import { checkStuckRobots, createAgentClient, deliveryShopIds, openPlatformEnabled, processDeliveryEvents, recordDeliverySync, sendDeliveryReminders, syncDeliveryCatalog, syncDeliveryState, syncOpenPlatformCatalog, syncOpenPlatformState } from "@/lib/services/delivery";
+import { checkStuckRobots, closeStaleLegs, createAgentClient, deliveryShopIds, openPlatformEnabled, processDeliveryEvents, recordDeliverySync, sendDeliveryReminders, syncDeliveryCatalog, syncDeliveryState, syncOpenPlatformCatalog, syncOpenPlatformState } from "@/lib/services/delivery";
 import { vendorModes } from "@/lib/vendors";
 import { purgeOldVendorEvents, writeHeartbeat } from "@/lib/ops/heartbeat";
 import { autoCreateScheduledDrafts } from "@/lib/services/reports";
@@ -24,6 +24,7 @@ import { keepKakaoLinksAlive } from "@/lib/notify/kakao";
 import { channelModes } from "@/lib/notify/notifier";
 import { followupTick } from "@/lib/services/followup";
 import { generatePmInspections } from "@/lib/services/pm";
+import { syncPuduFloorMaps } from "@/lib/services/sites";
 
 const tickSeconds = Number(process.env.SIMULATION_TICK_SECONDS ?? 2);
 const vendorMode = process.env.VENDOR_MODE || "sample";
@@ -76,6 +77,13 @@ async function main() {
       }),
     );
     jobs.push(loop("pudu-catalog", catalogMin * 60_000, async () => report(await syncPuduCatalog(api))));
+    // 층을 지도별로 나누기: 로봇이 쓰는 지도가 사업장 어느 층에도 없으면 그 지도의 층을 만들어 가져온다(10분)
+    jobs.push(
+      loop("pudu-floor-maps", 10 * 60_000, async () => {
+        const r = await syncPuduFloorMaps();
+        if (r.imported || !r.ok) log(r.detail);
+      }),
+    );
     jobs.push(
       loop("pudu-events", 5000, async () => {
         const r = await processPuduEvents();
@@ -198,7 +206,8 @@ async function main() {
       loop("delivery-remind", 30_000, async () => {
         const n = await sendDeliveryReminders();
         const st = await checkStuckRobots();
-        if (n || st) log(`배송 재알림 ${n}건 · 막힘 알림 ${st}건`);
+        const stale = await closeStaleLegs();
+        if (n || st || stale) log(`배송 재알림 ${n}건 · 막힘 알림 ${st}건 · 소식 끊긴 구간 종료 ${stale}건`);
       }),
     );
   }

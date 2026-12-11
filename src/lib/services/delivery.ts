@@ -2,7 +2,7 @@ import { and, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm
 import type { User } from "@/lib/domain/types";
 import { accessibleSiteIds, assertActive, assertAdmin, isCustomer } from "@/lib/auth/authz";
 import { getDb, schema } from "@/lib/db/client";
-import { listUsers } from "@/lib/db/repo";
+import { listUsers, loadSettings } from "@/lib/db/repo";
 import { deliver, type Message } from "@/lib/notify/notifier";
 import { hasActiveDevice } from "@/lib/notify/push";
 import { maskPhone, normalizePhone, smsConfig, solapiConfig } from "@/lib/notify/solapi";
@@ -216,11 +216,15 @@ export async function routeOpenPlatformCallback(cb: { callback_type?: string; da
   return true;
 }
 
-const NEXT: Record<string, number> = { Await: 0, OnTheWay: 1, Arrived: 2, Complete: 3, Cancel: 3 };
-function normStatus(s: string | undefined): "Await" | "OnTheWay" | "Arrived" | "Complete" | "Cancel" | null {
+const NEXT: Record<string, number> = { Await: 0, OnTheWay: 1, Arrived: 2, Complete: 3, Cancel: 3, Failed: 3 };
+type LegStatus = "Await" | "OnTheWay" | "Arrived" | "Complete" | "Cancel" | "Failed";
+function normStatus(s: string | undefined): LegStatus | null {
   const v = String(s ?? "").toLowerCase();
   if (v === "await") return "Await";
-  if (v === "ontheway" || v === "on_the_way") return "OnTheWay";
+  if (v === "ontheway" || v === "on_the_way" || v === "ongoing" || v === "call_success") return "OnTheWay";
+  if (v === "fail" || v === "failed") return "Failed";
+  if (v === "call_complete") return "Complete";
+  if (v === "call_cancel" || v === "call_failed") return "Cancel";
   if (v === "arrived" || v === "arrive") return "Arrived";
   if (v === "complete" || v === "completed") return "Complete";
   if (v === "cancel" || v === "canceled" || v === "cancelled") return "Cancel";
@@ -258,6 +262,23 @@ async function applyAgentNotify(n: AgentNotify, occurredAt: string): Promise<voi
     }
     return;
   }
+  // 로봇 화면에서 낸 주문 배송(OrderDelivery)은 notifyDeliveryTask 없이 작업 상태만 온다(실측 2026-12) → 작업 상태로 배송 기록을 만든다.
+  // 객실 배송(RoomDelivery)은 notifyDeliveryTask 로 이미 기록하므로 건너뛴다(중복 방지).
+  if (n.msgType === "notifyRobotTaskState") {
+    for (const t of (d.tasks as { name?: string; type?: string; state?: string }[] | undefined) ?? []) {
+      if (!t?.name || !ORDER_TASK_TYPES.has(String(t.type ?? ""))) continue;
+      const st = normStatus(t.state);
+      if (!st) continue;
+      await applyLeg(robot, 0, { destination: t.name, status: st, type: "robot", completeType: st === "Failed" ? "FAIL" : undefined }, String(t.type), occurredAt);
+    }
+    return;
+  }
+  // 신형(오픈플랫폼) 호출: 로봇 화면·호출기로 부른 것 → 호출 기록(도착 알림은 보내지 않음 — 부른 사람이 그 자리에 있다)
+  if (n.msgType === "notifyCustomCall") {
+    const st = normStatus(String(d.state ?? ""));
+    if (st && d.point) await applyLeg(robot, 0, { destination: String(d.point), status: st, id: d.taskId ? `call:${d.taskId}` : undefined, type: "call" }, "Call", occurredAt);
+    return;
+  }
   // 상태류: 이동 상태·배터리·자세·상태 조회 응답 → 마지막 상태에 합친다(역순 방지)
   const prev = (robot.lastState ?? {}) as Record<string, unknown>;
   if (typeof prev._at === "string" && prev._at > occurredAt) return;
@@ -268,8 +289,12 @@ async function applyAgentNotify(n: AgentNotify, occurredAt: string): Promise<voi
     // 막힘: 시작 시각만 기록(알림은 checkStuckRobots 가 stuckMinutes 뒤에). 다른 상태가 오면 해제.
     if (st === "Stuck") Object.assign(patch, prev.moveState === "Stuck" && prev.stuckSince ? {} : { stuckSince: occurredAt, stuckNotified: false });
     else Object.assign(patch, { stuckSince: null, stuckNotified: false });
+    // 비상정지 버튼만 눌린 '오류'는 현장의 일상 조작 → 설정(기본 숨김)이면 알리지 않고 표시도 '비상정지'로 따로 둔다
+    const estopOnly = st === "Error" && isEmergencyStopOnly(d.errors);
+    patch.emergencyStop = estopOnly;
+    const hideEstop = estopOnly && (await loadSettings()).deliveryHideEmergencyStop;
     // 운행 오류: 이 오류 상황에서 처음일 때 바로 알림
-    if (st === "Error" && prev.moveState !== "Error") {
+    if (st === "Error" && (prev.moveState !== "Error" || prev.emergencyStop === true) && !hideEstop) {
       const errs = ((d.errors as { errorType?: string; detail?: string }[] | undefined) ?? []).map((e) => [e.errorType, e.detail].filter(Boolean).join(": ")).join(", ");
       patch.problemResult = await notifyRobotProblem(robot as { id: string; name: string; siteId: string | null }, "ERROR", occurredAt, errs);
     }
@@ -282,6 +307,28 @@ async function applyAgentNotify(n: AgentNotify, occurredAt: string): Promise<voi
   await db.update(schema.deliveryRobots).set({ lastState: { ...prev, ...patch }, ...(patch.online === false ? {} : { lastSeenAt: nowIso() }) }).where(eq(schema.deliveryRobots.id, robot.id));
 }
 
+/** 이동 상태 오류가 비상정지 버튼(EmergencyKeyPressed)뿐인지. */
+export function isEmergencyStopOnly(errors: unknown): boolean {
+  const list = Array.isArray(errors) ? (errors as { detail?: string; errorType?: string }[]) : [];
+  return list.length > 0 && list.every((e) => /emergency/i.test(String(e?.detail ?? "")) || /emergency/i.test(String(e?.errorType ?? "")));
+}
+
+/** 배송 설정: 비상정지 버튼 숨김(본사 관리자). */
+export async function setDeliveryHideEmergencyStop(user: User, value: boolean): Promise<void> {
+  assertActive(user);
+  assertAdmin(user);
+  const db = getDb();
+  await loadSettings(db);
+  await db.update(schema.appSettings).set({ deliveryHideEmergencyStop: value }).where(eq(schema.appSettings.id, "default"));
+  await audit(user, { siteId: null, robotId: null, action: "SETTINGS:DELIVERY_HIDE_ESTOP", params: { value }, result: "OK", detail: null, vendorTraceId: null });
+}
+
+/** 작업 상태(notifyRobotTaskState)로 배송 기록을 만드는 작업 종류. */
+const ORDER_TASK_TYPES = new Set(["OrderDelivery"]);
+
+/** 이보다 오래된 알림(밀린 알림·재처리)으로는 도착·취소 알림을 보내지 않는다. */
+const NOTIFY_FRESH_MS = 30 * 60_000;
+
 async function applyLeg(robot: { id: string; siteId: string | null; name: string }, trayIndex: number, dest: DeliveryTrayDestination, mode: string, occurredAt: string): Promise<void> {
   const db = getDb();
   const status = normStatus(dest.status);
@@ -292,8 +339,9 @@ async function applyLeg(robot: { id: string; siteId: string | null; name: string
     .from(schema.deliveryLegs)
     .where(and(eq(schema.deliveryLegs.robotId, robot.id), eq(schema.deliveryLegs.destination, dest.destination), eq(schema.deliveryLegs.trayIndex, trayIndex), gte(schema.deliveryLegs.lastEventAt, since)))
     .orderBy(desc(schema.deliveryLegs.firstSeenAt));
-  let leg = legs.find((l) => l.status !== "Complete" && l.status !== "Cancel" && (!dest.id || !l.taskRef || l.taskRef === dest.id));
-  const terminal = status === "Complete" || status === "Cancel";
+  const isTerminal = (x: string) => x === "Complete" || x === "Cancel" || x === "Failed";
+  let leg = legs.find((l) => !isTerminal(l.status) && (!dest.id || !l.taskRef || l.taskRef === dest.id));
+  const terminal = isTerminal(status);
   if (!leg) {
     // 끝난 구간의 같은 알림이 다시 오면(재전송·전체 트레이 재통보) 새로 만들지 않는다
     const closed = legs.find((l) => l.status === status && Math.abs(new Date(l.lastEventAt).getTime() - new Date(occurredAt).getTime()) <= 30 * 60_000);
@@ -308,7 +356,7 @@ async function applyLeg(robot: { id: string; siteId: string | null; name: string
   if (NEXT[status] >= NEXT[leg.status]) set.status = status;
   if (status === "OnTheWay" && !leg.onTheWayAt) set.onTheWayAt = occurredAt;
   if (status === "Arrived" && !leg.arrivedAt) set.arrivedAt = occurredAt;
-  if (status === "Complete" && !leg.completedAt) set.completedAt = occurredAt;
+  if ((status === "Complete" || status === "Failed") && !leg.completedAt) set.completedAt = occurredAt;
   if (status === "Cancel" && !leg.cancelledAt) set.cancelledAt = occurredAt;
   if (dest.completeType) set.completeType = dest.completeType;
   if (typeof dest.estimatedTime === "number") set.estimatedMs = Math.round(dest.estimatedTime);
@@ -317,9 +365,32 @@ async function applyLeg(robot: { id: string; siteId: string | null; name: string
   if (dest.type && !leg.source) set.source = dest.type;
   if (!leg.siteId && robot.siteId) set.siteId = robot.siteId;
   await db.update(schema.deliveryLegs).set(set).where(eq(schema.deliveryLegs.id, leg.id));
+  const fresh = Date.now() - new Date(occurredAt).getTime() < NOTIFY_FRESH_MS;
   const newlyArrived = status === "Arrived" && !leg.arrivedAt && !leg.notifiedAt && !leg.completedAt && !leg.cancelledAt;
-  if (newlyArrived) await notifyArrival(leg.id, false);
-  if (status === "Cancel" && !leg.cancelledAt && !leg.completedAt) await notifyCancel(leg.id);
+  if (newlyArrived && fresh && mode !== "Call") await notifyArrival(leg.id, false);
+  if (status === "Cancel" && !leg.cancelledAt && !leg.completedAt && fresh && mode !== "Call") await notifyCancel(leg.id);
+}
+
+/**
+ * 소식이 끊긴 구간 닫기: 끝나지 않은 채 staleHours 시간 넘게 알림이 없는 구간은 '실패(NO_UPDATE)'로 닫는다(알림 없음).
+ * 로봇이 끝 알림을 보내지 않거나(재부팅·모드 변경) 수신이 빠진 경우 기록이 영원히 '이동 중'으로 남지 않게.
+ */
+export async function closeStaleLegs(now: string = nowIso(), staleHours = 12): Promise<number> {
+  const before = new Date(new Date(now).getTime() - staleHours * 3600_000).toISOString();
+  const open = and(inArray(schema.deliveryLegs.status, ["Await", "OnTheWay", "Arrived"]), sql`${schema.deliveryLegs.lastEventAt} < ${before}`);
+  const db = getDb();
+  // 호출: PUDU 클라우드는 호출마다 접수·도착 중 일부만 보내고 끝 신호는 거의 보내지 않는다(실측 2026-12) → 실패가 아니라 '완료(끝 신호 없음)'
+  const calls = await db
+    .update(schema.deliveryLegs)
+    .set({ status: "Complete", completeType: "NO_END", completedAt: sql`coalesce(${schema.deliveryLegs.completedAt}, ${schema.deliveryLegs.lastEventAt})` })
+    .where(and(open, eq(schema.deliveryLegs.mode, "Call")))
+    .returning({ id: schema.deliveryLegs.id });
+  const rows = await db
+    .update(schema.deliveryLegs)
+    .set({ status: "Failed", completeType: "NO_UPDATE", completedAt: sql`coalesce(${schema.deliveryLegs.completedAt}, ${schema.deliveryLegs.lastEventAt})` })
+    .where(open)
+    .returning({ id: schema.deliveryLegs.id });
+  return rows.length + calls.length;
 }
 
 // ---------------------------------------------------------------- 알림
@@ -535,7 +606,8 @@ export async function getDeliveryView(user: User, opts: { siteId?: string; days?
   const dispatchable = robots.filter((r) => r.active && r.siteId && remoteOn.has(r.siteId) && (admin || user.role === "SITE_MANAGER"));
   // 받는 사람 명부(번호는 가려서). 접근 가능한 사업장만.
   const contacts = (await db.select().from(schema.deliveryContacts).where(inArray(schema.deliveryContacts.siteId, ids.length ? ids : ["-"])).orderBy(schema.deliveryContacts.name)).map((c) => ({ id: c.id, siteId: c.siteId, name: c.name, floor: c.floor, dept: c.dept, phoneMasked: maskPhone(c.phone), ext: c.ext, destination: c.destination, active: c.active }));
-  return { mode: agentMode(), robots, legs, recipients, sites, users, remindMinutes: remindMinutes(), stuckMinutes: stuckMinutes(), admin, orders, dispatchable, contacts };
+  const hideEmergencyStop = (await loadSettings(db)).deliveryHideEmergencyStop;
+  return { mode: agentMode(), robots, legs, recipients, sites, users, remindMinutes: remindMinutes(), stuckMinutes: stuckMinutes(), admin, orders, dispatchable, contacts, hideEmergencyStop };
 }
 
 export async function setDeliveryRobotSite(user: User, robotId: string, siteId: string | null): Promise<void> {
@@ -736,33 +808,67 @@ export async function getDeliveryHealth(user: User) {
   };
 }
 
-/** 배송 통계(최근 N일, 사업장 시간대 기준 날짜·시간). 구간(트레이·목적지) 단위. */
-export async function getDeliveryStats(user: User, opts: { siteId?: string; days?: number } = {}) {
+/** 통계 기간: 최근 1·7·30일 버튼 또는 직접 고른 날짜(from~to, 서울 날짜 YYYY-MM-DD, 최대 366일). */
+export function deliveryStatsRange(opts: { days?: number; from?: string; to?: string }, now: string = nowIso()): { from: string; to: string; sinceIso: string; untilIso: string; days: number; custom: boolean } {
+  const KST = 9 * 3600_000;
+  const day = (iso: string) => new Date(new Date(iso).getTime() + KST).toISOString().slice(0, 10);
+  const okDate = (x?: string) => (x && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(`${x}T00:00:00Z`)) ? x : null);
+  let from = okDate(opts.from);
+  let to = okDate(opts.to);
+  const custom = !!(from || to);
+  if (custom) {
+    to = to ?? day(now);
+    from = from ?? to;
+    if (from > to) [from, to] = [to, from];
+    const span = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400_000 + 1;
+    if (span > 366) from = new Date(Date.parse(`${to}T00:00:00Z`) - 365 * 86400_000).toISOString().slice(0, 10);
+  } else {
+    const days = [1, 7, 30].includes(Number(opts.days)) ? Number(opts.days) : 7;
+    to = day(now);
+    from = new Date(Date.parse(`${to}T00:00:00Z`) - (days - 1) * 86400_000).toISOString().slice(0, 10);
+  }
+  const sinceIso = new Date(Date.parse(`${from}T00:00:00Z`) - KST).toISOString();
+  const untilIso = new Date(Date.parse(`${to}T00:00:00Z`) + 86400_000 - KST).toISOString();
+  return { from: from!, to: to!, sinceIso, untilIso, days: Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400_000) + 1, custom };
+}
+
+/** 배송 종류(구간 mode → 화면 이름). */
+export function legKind(mode: string): "주문 배송" | "호출" | "배송" {
+  return mode === "OrderDelivery" ? "주문 배송" : mode === "Call" ? "호출" : "배송";
+}
+
+/** 배송 통계(기간: 1·7·30일 또는 직접 지정, 서울 날짜·시간 기준). 구간(트레이·목적지) 단위. */
+export async function getDeliveryStats(user: User, opts: { siteId?: string; days?: number; from?: string; to?: string } = {}) {
   assertStaff(user);
   const db = getDb();
-  const days = Math.min(90, Math.max(7, opts.days ?? 30));
+  const range = deliveryStatsRange(opts);
   const ids = await accessibleSiteIds(user, db);
   const admin = user.role === "HQ_ADMIN";
   const robots = (await db.select().from(schema.deliveryRobots)).filter((r) => (r.siteId ? ids.includes(r.siteId) : admin) && (!opts.siteId || r.siteId === opts.siteId));
-  const since = new Date(Date.now() - days * 86400_000).toISOString();
-  const legs = robots.length ? await db.select().from(schema.deliveryLegs).where(and(inArray(schema.deliveryLegs.robotId, robots.map((r) => r.id)), gte(schema.deliveryLegs.firstSeenAt, since))) : [];
+  const legs = robots.length ? await db.select().from(schema.deliveryLegs).where(and(inArray(schema.deliveryLegs.robotId, robots.map((r) => r.id)), gte(schema.deliveryLegs.firstSeenAt, range.sinceIso), sql`${schema.deliveryLegs.firstSeenAt} < ${range.untilIso}`)) : [];
   const tz = "Asia/Seoul";
   const local = (iso: string) => new Date(new Date(iso).getTime() + 9 * 3600_000).toISOString(); // Asia/Seoul 고정(운영 사업장 모두 서울)
   const byDay = new Map<string, number>();
   const byHour = Array.from({ length: 24 }, () => 0);
-  const byDest = new Map<string, { count: number; waits: number[]; travels: number[]; cancels: number }>();
+  const byDest = new Map<string, { count: number; waits: number[]; travels: number[]; cancels: number; failed: number }>();
+  const byKind: Record<string, number> = {};
+  const byRobot = new Map<string, number>();
   const waits: number[] = [];
   const travels: number[] = [];
   let completed = 0;
   let cancelled = 0;
+  let failed = 0;
   const completeTypes: Record<string, number> = {};
   for (const l of legs) {
     const t = local(l.firstSeenAt);
     byDay.set(t.slice(0, 10), (byDay.get(t.slice(0, 10)) ?? 0) + 1);
     byHour[Number(t.slice(11, 13))] += 1;
-    const d = byDest.get(l.destination) ?? { count: 0, waits: [], travels: [], cancels: 0 };
+    byKind[legKind(l.mode)] = (byKind[legKind(l.mode)] ?? 0) + 1;
+    byRobot.set(l.robotId, (byRobot.get(l.robotId) ?? 0) + 1);
+    const d = byDest.get(l.destination) ?? { count: 0, waits: [], travels: [], cancels: 0, failed: 0 };
     d.count += 1;
-    if (l.arrivedAt && l.completedAt) {
+    // 수령 대기: 도착→완료(수령). 실패(미수령 복귀·소식 끊김)는 받지 않은 것이라 빼고 따로 센다.
+    if (l.arrivedAt && l.completedAt && l.status === "Complete" && l.mode !== "Call") {
       const w = (new Date(l.completedAt).getTime() - new Date(l.arrivedAt).getTime()) / 60000;
       if (w >= 0) {
         d.waits.push(w);
@@ -776,7 +882,11 @@ export async function getDeliveryStats(user: User, opts: { siteId?: string; days
         travels.push(tr);
       }
     }
-    if (l.completedAt) {
+    if (l.status === "Failed") {
+      failed += 1;
+      d.failed += 1;
+      if (l.completeType) completeTypes[l.completeType] = (completeTypes[l.completeType] ?? 0) + 1;
+    } else if (l.completedAt) {
       completed += 1;
       if (l.completeType) completeTypes[l.completeType] = (completeTypes[l.completeType] ?? 0) + 1;
     }
@@ -788,19 +898,22 @@ export async function getDeliveryStats(user: User, opts: { siteId?: string; days
   }
   const avg = (a: number[]) => (a.length ? Math.round((a.reduce((s, x) => s + x, 0) / a.length) * 10) / 10 : null);
   const dayKeys: string[] = [];
-  for (let i = days - 1; i >= 0; i--) dayKeys.push(local(new Date(Date.now() - i * 86400_000).toISOString()).slice(0, 10));
+  for (let i = 0; i < range.days; i++) dayKeys.push(new Date(Date.parse(`${range.from}T00:00:00Z`) + i * 86400_000).toISOString().slice(0, 10));
   return {
-    days,
+    ...range,
     tz,
     total: legs.length,
     completed,
     cancelled,
+    failed,
     avgWaitMin: avg(waits),
     avgTravelMin: avg(travels),
     daily: dayKeys.map((k) => ({ date: k, count: byDay.get(k) ?? 0 })),
     hourly: byHour,
+    kinds: byKind,
+    robots: Array.from(byRobot.entries()).map(([id, count]) => ({ id, name: robots.find((r) => r.id === id)?.name ?? id, count })).sort((a, b) => b.count - a.count),
     destinations: Array.from(byDest.entries())
-      .map(([destination, v]) => ({ destination, count: v.count, avgWaitMin: avg(v.waits), avgTravelMin: avg(v.travels), cancels: v.cancels }))
+      .map(([destination, v]) => ({ destination, count: v.count, avgWaitMin: avg(v.waits), avgTravelMin: avg(v.travels), cancels: v.cancels, failed: v.failed }))
       .sort((a, b) => b.count - a.count),
     completeTypes,
   };

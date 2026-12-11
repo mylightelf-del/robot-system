@@ -1,9 +1,11 @@
 import { getCurrentUser } from "@/lib/auth/session";
-import { getFollowupSettingsView, getFollowupView } from "@/lib/services/followup";
+import Link from "next/link";
+import { getFollowupView } from "@/lib/services/followup";
 import { AppError } from "@/lib/util/errors";
 import { Card, Empty, KV, Notice, PageTitle } from "@/components/ui";
 import { AccessDenied } from "@/components/AccessDenied";
-import { IssueRow, ModeSwitch, SettingsForm, ShadowRunButtons } from "@/components/FollowupPanels";
+import { IssueRow, ShadowRunButtons } from "@/components/FollowupPanels";
+import { FollowupTabs } from "@/components/FollowupTabs";
 import { formatDateTime } from "@/lib/util/time";
 
 export const dynamic = "force-dynamic";
@@ -13,19 +15,19 @@ const MODE = { off: "끔", shadow: "모의", draft: "초안", send: "자동 발�
 /** 청소로봇 오류 후속조치(docs/26) — 본사 관리자. */
 export default async function FollowupPage() {
   const user = await getCurrentUser();
-  let v, settings;
+  let v;
   try {
     v = await getFollowupView(user);
-    settings = await getFollowupSettingsView(user);
   } catch (e) {
     return <AccessDenied reason={e instanceof AppError ? e.message : "접근할 수 없습니다."} />;
   }
   return (
     <>
-      <PageTitle title="오류 후속조치" subtitle="청소로봇 전일 오류 확인 → 로봇사 문의 → 회신 정리 → 현장 공유 (월~금 07·14·16시)" />
+      <PageTitle title="오류 후속조치" subtitle="청소로봇 전일 오류 확인 → 로봇사 문의 → 회신 정리 → 현장 공유" />
+      <FollowupTabs active="status" />
       <div className="grid lg:grid-cols-2 gap-4 mb-4">
-        <Card title="실행 모드">
-          <ModeSwitch mode={v.mode} />
+        <Card title="실행 모드" right={<Link className="text-sm underline" href="/followup/settings">설정 바꾸기</Link>}>
+          <div className="text-sm font-medium">{({ off: "끔", shadow: "모의 실행", draft: "초안만", send: "자동 발송" } as Record<string, string>)[v.mode] ?? v.mode}</div>
           <div className="mt-3">
             <KV
               items={[
@@ -47,9 +49,10 @@ export default async function FollowupPage() {
         </Card>
         <Card title={`미처리 이슈 ${v.open.length}건`}>
           {v.open.length ? (
-            <div className="overflow-x-auto">
+            // 이슈 4건 정도 높이로 고정, 나머지는 마우스 휠로 스크롤(머리줄 고정)
+            <div className="overflow-x-auto max-h-[22rem] overflow-y-auto">
               <table className="w-full text-sm">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-white">
                   <tr className="text-left text-xs text-slate-500">
                     <th className="pr-2">관리번호</th>
                     <th className="pr-2">로봇·내용</th>
@@ -108,9 +111,6 @@ export default async function FollowupPage() {
         ) : (
           <Empty>실행 기록 없음</Empty>
         )}
-      </Card>
-      <Card title="연락처·보내는 사람 (운영 DB 에만 저장)">
-        <SettingsForm initial={settings} />
       </Card>
     </>
   );

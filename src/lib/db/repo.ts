@@ -13,6 +13,7 @@ export interface AppSettings {
   commandExpiryMinutes: number;
   commandAcceptedTimeoutSeconds: number;
   staleThresholdMinutes: number;
+  deliveryHideEmergencyStop: boolean;
 }
 
 export async function loadSettings(db: DbLike = getDb()): Promise<AppSettings> {
@@ -20,7 +21,7 @@ export async function loadSettings(db: DbLike = getDb()): Promise<AppSettings> {
   if (row) return row;
   // 설정 행이 없으면 기본값으로 생성한다(확정값이 아니라 운영 설정의 초기값).
   const [created] = await db.insert(schema.appSettings).values({ id: "default" }).onConflictDoNothing().returning();
-  return created ?? { siteManagerCanConfirmReports: false, commandExpiryMinutes: 5, commandAcceptedTimeoutSeconds: 60, staleThresholdMinutes: 15 };
+  return created ?? { siteManagerCanConfirmReports: false, commandExpiryMinutes: 5, commandAcceptedTimeoutSeconds: 60, staleThresholdMinutes: 15, deliveryHideEmergencyStop: true };
 }
 
 /** 운영 중인 사업장 ID(사용 중지된 사업장 제외). 권한 계산의 기준이므로 중지된 사업장은 모든 운영 화면·명령·보고서 목록에서 빠진다. */
@@ -44,6 +45,19 @@ export async function getRobot(id: string, db: DbLike = getDb()): Promise<Robot 
 
 export async function getFloor(id: string, db: DbLike = getDb()): Promise<Floor | undefined> {
   return db.query.floors.findFirst({ where: eq(schema.floors.id, id) });
+}
+
+/**
+ * 로봇이 지금 쓰는 지도가 같은 사업장 어느 층의 현재 지도이면 그 층·지도, 아니면 등록 층·그 층 지도(사용자 결정 2026-12-09: 층을 지도별로 나눔).
+ * 상세 화면·영역 명령 검증이 같은 기준을 쓴다(로봇의 등록 층은 바꾸지 않는다).
+ */
+export async function robotMapFloor(robot: { siteId: string; floorId: string }, statusMapVersionId: string | null | undefined, db: DbLike = getDb()): Promise<{ floor: Floor; map: MapVersion | undefined }> {
+  if (statusMapVersionId) {
+    const f = (await db.select().from(schema.floors).where(and(eq(schema.floors.siteId, robot.siteId), eq(schema.floors.currentMapVersionId, statusMapVersionId))))[0];
+    if (f) return { floor: f as Floor, map: await getMapVersion(f.currentMapVersionId, db) };
+  }
+  const floor = (await getFloor(robot.floorId, db))!;
+  return { floor, map: floor ? await getMapVersion(floor.currentMapVersionId, db) : undefined };
 }
 
 export async function getMapVersion(id: string, db: DbLike = getDb()): Promise<MapVersion | undefined> {

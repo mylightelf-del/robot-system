@@ -520,6 +520,13 @@ export async function setDeliveryRobotSiteAction(robotId: string, siteId: string
     return { message: siteId ? "로봇의 사업장을 지정했습니다." : "사업장 지정을 해제했습니다." };
   });
 }
+export async function deliveryHideEmergencyStopAction(value: boolean): Promise<ActionResult> {
+  return run(async () => {
+    await deliverySvc.setDeliveryHideEmergencyStop(await getCurrentUser(), value);
+    revalidatePath("/delivery");
+    return { message: value ? "비상정지 버튼 알림·표시를 숨깁니다." : "비상정지 버튼도 운행 오류로 알리고 표시합니다." };
+  });
+}
 export async function saveDeliveryRecipientsAction(input: { siteId: string; destination: string; userIds: string[]; channels: ("PUSH" | "EMAIL" | "KAKAO" | "TEAMS")[]; enabled?: boolean }): Promise<ActionResult> {
   return run(async () => {
     await deliverySvc.saveDeliveryRecipients(await getCurrentUser(), input);
@@ -697,11 +704,38 @@ export async function followupShadowRunAction(stage: "morning" | "midday" | "eve
     return { message: r.message };
   });
 }
-export async function followupSettingsAction(input: import("@/lib/services/followup").FollowupSettingsInput): Promise<ActionResult> {
+export async function followupSectionAction(section: import("@/lib/services/followup").SettingsSection, input: Record<string, unknown>): Promise<ActionResult> {
   return run(async () => {
-    const { saveFollowupSettings } = await import("@/lib/services/followup");
-    await saveFollowupSettings(await getCurrentUser(), input);
-    return { message: "설정 저장" };
+    const { saveFollowupSection } = await import("@/lib/services/followup");
+    await saveFollowupSection(await getCurrentUser(), section, input);
+    return { message: "저장 — 다음 실행부터 반영" };
+  });
+}
+export async function followupSecretAction(name: string, value: string): Promise<ActionResult> {
+  return run(async () => {
+    const { saveFollowupSecret } = await import("@/lib/services/followup");
+    await saveFollowupSecret(await getCurrentUser(), name, value);
+    return { message: value.trim() ? "저장(암호화)" : "화면 값 지움 — 서버 기본값 사용" };
+  });
+}
+export async function followupTestConnAction(what: "gmail" | "teams" | "bib" | "cz"): Promise<ActionResult> {
+  return run(async () => {
+    const { testFollowupConnection } = await import("@/lib/services/followup");
+    const msg = await testFollowupConnection(await getCurrentUser(), what);
+    if (msg.startsWith("실패") || msg.includes("없습니다")) throw new ValidationError(msg);
+    return { message: msg };
+  });
+}
+export async function followupTestSendAction(stage: "morning" | "midday" | "evening"): Promise<ActionResult> {
+  return run(async () => {
+    const { followupTestSend } = await import("@/lib/services/followup");
+    return { message: `시험 발송: ${await followupTestSend(await getCurrentUser(), stage)}` };
+  });
+}
+export async function followupRunNowAction(stage: "morning" | "midday" | "evening", force: boolean): Promise<ActionResult> {
+  return run(async () => {
+    const { followupRunNow } = await import("@/lib/services/followup");
+    return { message: await followupRunNow(await getCurrentUser(), stage, force) };
   });
 }
 

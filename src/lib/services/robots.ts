@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { ActualRun, Command, CommandType, Floor, Inspection, MaintenanceItem, MapVersion, Robot, RobotPlacement, RobotStatus, Site, User, Zone } from "@/lib/domain/types";
 import { accessibleSiteIds, assertActive, assertRobotAccess, assertSiteAccess, canCommandOf, isCustomer } from "@/lib/auth/authz";
 import { getDb, schema } from "@/lib/db/client";
-import { assembleIncidents, getFloor, getMapVersion, getSite, getStatus, listSitesByIds, listZonesByFloor, toStatus } from "@/lib/db/repo";
+import { assembleIncidents, getMapVersion, getSite, getStatus, listSitesByIds, listZonesByFloor, robotMapFloor, toStatus } from "@/lib/db/repo";
 import { getAdapter } from "@/lib/vendors";
 import { nowIso } from "@/lib/util/time";
 import { newId } from "@/lib/util/random";
@@ -66,6 +66,9 @@ export interface SiteView {
   now: string;
 }
 
+/** 층이 없는 사업장(배송로봇만 있는 곳 등): 사업장 정보와 배송로봇 목록만. */
+export class SiteHasNoFloorsError extends NotFoundError {}
+
 export async function getSiteView(user: User, siteId: string, floorId?: string): Promise<SiteView> {
   const db = getDb();
   await assertSiteAccess(user, siteId, db);
@@ -73,7 +76,7 @@ export async function getSiteView(user: User, siteId: string, floorId?: string):
   if (!site) throw new NotFoundError();
   const floors = await db.select().from(schema.floors).where(eq(schema.floors.siteId, siteId)).orderBy(schema.floors.id);
   const selectedFloor = floors.find((f) => f.id === floorId) ?? floors[0];
-  if (!selectedFloor) throw new NotFoundError("층 정보가 없습니다.");
+  if (!selectedFloor) throw new SiteHasNoFloorsError("층 정보가 없습니다.");
   const map = await getMapVersion(selectedFloor.currentMapVersionId, db);
   if (!map) throw new NotFoundError("지도 정보가 없습니다.");
   const zones = await listZonesByFloor(selectedFloor.id, db);
@@ -112,8 +115,9 @@ export async function getRobotDetail(user: User, robotId: string): Promise<Robot
   const robot = await assertRobotAccess(user, robotId, db);
   const status = (await getStatus(robot.id, db)) ?? unknownStatus(robot.id);
   const site = (await getSite(robot.siteId, db))!;
-  const floor = (await getFloor(robot.floorId, db))!;
-  const map = (await getMapVersion(floor.currentMapVersionId, db)) ?? null;
+  // 지금 쓰는 지도가 걸린 층(층을 지도별로 나눈 사업장) — 없으면 등록 층
+  const { floor, map: curMap } = await robotMapFloor(robot, status.mapVersionId, db);
+  const map = curMap ?? null;
   const customer = isCustomer(user);
   const accessible = await accessibleSiteIds(user, db);
   const incidentRows = await db.select().from(schema.incidents).where(and(eq(schema.incidents.robotId, robot.id), isNull(schema.incidents.dismissedAt))).orderBy(desc(schema.incidents.occurredAt)).limit(20);

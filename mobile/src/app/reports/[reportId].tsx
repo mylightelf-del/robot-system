@@ -1,19 +1,22 @@
-import React from "react";
+import React, { useState } from "react";
 import { Linking, RefreshControl, ScrollView, Text } from "react-native";
 import { Stack, useLocalSearchParams } from "expo-router";
-import { api, type ReportAggregates, type ReportContent, type ReportRow } from "../../lib/api";
+import { api, errorText, type ReportAggregates, type ReportContent, type ReportRow } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useFetch } from "../../lib/useFetch";
 import { fmtDateTime, num, pct } from "../../lib/format";
-import { Button, Card, ErrorBox, KV, Loading, s } from "../../components/ui";
+import { Button, C, Card, ErrorBox, KV, Loading, s } from "../../components/ui";
+import { downloadAndShare } from "../../lib/files";
 import { REPORT_STATUS_LABEL } from "../../../../src/lib/domain/status";
 
 type Report = Omit<ReportRow, "adjustments" | "content" | "aggregates"> & { aggregates: ReportAggregates; content: ReportContent; adjustments?: unknown };
 
-/** 보고서 열람(집계 요약·의견). 파일(PPT·Excel)은 웹에서 내려받는다. */
+/** 보고서 열람(집계 요약·의견)과 파일(PPT·Excel) 받기·공유(A4-4). 고객은 확정·공개본만(서버 검사). */
 export default function ReportScreen() {
   const { reportId } = useLocalSearchParams<{ reportId: string }>();
   const { apiBaseUrl } = useAuth();
+  const [dl, setDl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const q = useFetch(() => api<{ report: Report }>("GET", `/reports/${encodeURIComponent(reportId)}`), [reportId], { intervalMs: null });
   if (q.loading && !q.data) return <Loading />;
   if (!q.data) return <ErrorBox text={q.error ?? "불러오지 못했습니다."} onRetry={q.reload} />;
@@ -54,7 +57,31 @@ export default function ReportScreen() {
           <KV k="집중 관리 구역" v={r.comments.focusZones || "-"} />
           <KV k="차월 계획" v={r.comments.nextMonthPlan || "-"} />
         </Card>
-        <Button title="웹에서 전체 보고서 · PPT/Excel 열기" variant="secondary" onPress={() => Linking.openURL(`${apiBaseUrl}/reports/${encodeURIComponent(r.id)}`)} />
+        <Card title="파일 받기">
+          <Text style={s.sub}>받은 파일은 공유 창에서 PowerPoint·Excel·메일·메신저로 열거나 보낼 수 있습니다.</Text>
+          {(["pptx", "xlsx"] as const).map((f) => (
+            <Button
+              key={f}
+              title={f === "pptx" ? "PPT 받기·공유" : "Excel 받기·공유"}
+              variant="secondary"
+              disabled={busy}
+              onPress={async () => {
+                setBusy(true);
+                setDl(null);
+                try {
+                  const period = r.periodStart === r.periodEnd ? r.periodStart : `${r.periodStart}_${r.periodEnd}`;
+                  await downloadAndShare(`/api/app/reports/${encodeURIComponent(r.id)}/export?format=${f}`, `${r.siteName}_${r.title}_${period}_v${r.version}.${f}`, f === "pptx" ? "application/vnd.openxmlformats-officedocument.presentationml.presentation" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+                } catch (e) {
+                  setDl(`실패: ${errorText(e)}`);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          ))}
+          {dl && <Text style={{ color: C.red }}>{dl}</Text>}
+        </Card>
+        <Button title="웹에서 전체 보고서 열기(PDF 출력)" variant="secondary" onPress={() => Linking.openURL(`${apiBaseUrl}/reports/${encodeURIComponent(r.id)}`)} />
       </ScrollView>
     </>
   );

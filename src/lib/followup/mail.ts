@@ -7,6 +7,7 @@
  */
 export interface OutMail {
   to: string[];
+  cc?: string[];
   subject: string;
   text: string;
   inReplyTo?: string | null;
@@ -43,6 +44,13 @@ export function mailPort(): MailPort | null {
   if (override) return override;
   if (!gmailConfigured()) return null;
   return gmailPort(process.env.FOLLOWUP_GMAIL_USER!, process.env.FOLLOWUP_GMAIL_APP_PASSWORD!.replace(/\s+/g, ""));
+}
+/** 설정 탭에서 바꾼 계정(DB 암호화)을 우선. */
+export async function getMailPort(): Promise<MailPort | null> {
+  if (override) return override;
+  const { getSecret } = await import("./secrets");
+  const u = await getSecret("gmailUser"), p = await getSecret("gmailPassword");
+  return u && p ? gmailPort(u, p.replace(/\s+/g, "")) : null;
 }
 
 const draftsUrl = (subject: string) => `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(`in:drafts subject:"${subject.replace(/^Re:\s*/i, "")}"`)}`;
@@ -84,7 +92,7 @@ function gmailPort(user: string, pass: string): MailPort {
     async send(m) {
       const nodemailer = (await import("nodemailer")).default;
       const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth });
-      const info = await t.sendMail({ from: user, to: m.to, subject: m.subject, text: m.text, ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.inReplyTo } : {}) });
+      const info = await t.sendMail({ from: user, to: m.to, ...(m.cc?.length ? { cc: m.cc } : {}), subject: m.subject, text: m.text, ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.inReplyTo } : {}) });
       // 보낸 메일의 스레드 ID(다음 날 재발생 답장·14시 확인에 쓴다). 보낸편지함 반영이 늦으면 null.
       let threadId: string | null = null;
       try {
@@ -97,7 +105,7 @@ function gmailPort(user: string, pass: string): MailPort {
     },
     async draft(m) {
       const MailComposer = (await import("nodemailer/lib/mail-composer")).default;
-      const raw = await new MailComposer({ from: user, to: m.to, subject: m.subject, text: m.text, ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.inReplyTo } : {}) }).compile().build();
+      const raw = await new MailComposer({ from: user, to: m.to, ...(m.cc?.length ? { cc: m.cc } : {}), subject: m.subject, text: m.text, ...(m.inReplyTo ? { inReplyTo: m.inReplyTo, references: m.inReplyTo } : {}) }).compile().build();
       const messageId = /^Message-ID:\s*(<[^>]+>)/im.exec(raw.toString())?.[1] ?? "";
       await withImap(async (c) => {
         await c.append(await boxOf(c, "\\Drafts"), raw, ["\\Draft"]);

@@ -1,0 +1,4 @@
+# 로봇이 보고한 지도 vs 배정 층의 현재 지도(차단 안내 원인 확인). 로봇·층 이름과 지도 ID만.
+cd /opt/robot-system
+docker compose exec -T db sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c \"select r.vendor || ' ' || r.name || ' | 배정층=' || f.name || ' 층지도=' || coalesce(f.current_map_version_id,'-') || ' 모서리=' || coalesce((select (m.corners is not null)::text from map_versions m where m.id=f.current_map_version_id),'-') || ' | 로봇지도=' || coalesce(s.map_version_id,'-') || ' 그지도층=' || coalesce((select f2.name from floors f2 where f2.current_map_version_id=s.map_version_id limit 1),'없음') from robots r join floors f on f.id=r.floor_id left join robot_status s on s.robot_id=r.id where r.active and (s.map_version_id is distinct from f.current_map_version_id or f.current_map_version_id is null or (select m.corners is null from map_versions m where m.id=f.current_map_version_id)) order by 1\"" 2>&1 | sed 's/^/PUBLIC: /'
+echo "결과: 완료"

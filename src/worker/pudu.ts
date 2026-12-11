@@ -94,7 +94,9 @@ export async function pollRobotStatus(robot: Robot, adapter: PuduAdapter = new P
   // 역순 방어: 같은 폴링끼리만 비교한다. 콜백(notifyRobotStatus 등)은 작업 코드가 없어 상세 폴링을 막으면 안 된다
   // (실기 2026-11-08: 콜백이 dataAt 을 앞당겨 폴링이 전부 거부되면서 청소 중인 로봇이 '대기'로 남았다).
   if (prevFromPoll && prev?.dataAt && st.dataAt && st.dataAt < prev.dataAt) {
-    await db.update(schema.robotStatus).set({ lastReceivedAt: st.lastReceivedAt }).where(eq(schema.robotStatus.robotId, robot.id));
+    // 데이터는 그대로여도 지도 연결이 새로 풀렸으면(층을 지도별로 나눈 뒤 그 지도의 층이 생김) 지도·위치만 바로잡는다
+    const remap = prev.mapVersionId !== st.mapVersionId && !!st.mapVersionId && !st.mapVersionId.startsWith("pudu:");
+    await db.update(schema.robotStatus).set({ lastReceivedAt: st.lastReceivedAt, ...(remap ? { mapVersionId: st.mapVersionId, pose: st.pose } : {}) }).where(eq(schema.robotStatus.robotId, robot.id));
     return false;
   }
   await db

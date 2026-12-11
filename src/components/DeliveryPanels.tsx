@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { addContactPresetsAction, createDeliveryContactAction, callDeliveryRobotAction, cancelDeliveryCallAction, deleteDeliveryContactAction, importDeliveryContactsAction, updateDeliveryContactAction, deleteDeliveryPresetAction, deleteDeliveryRecipientsAction, deliverySyncNowAction, dispatchDeliveryAction, saveDeliveryPresetAction, saveDeliveryRecipientsAction, sendDeliveryPresetAction, setDeliveryRobotSiteAction } from "@/app/actions";
+import { addContactPresetsAction, createDeliveryContactAction, callDeliveryRobotAction, cancelDeliveryCallAction, deleteDeliveryContactAction, importDeliveryContactsAction, updateDeliveryContactAction, deleteDeliveryPresetAction, deleteDeliveryRecipientsAction, deliverySyncNowAction, dispatchDeliveryAction, saveDeliveryPresetAction, saveDeliveryRecipientsAction, sendDeliveryPresetAction, setDeliveryRobotSiteAction, deliveryHideEmergencyStopAction } from "@/app/actions";
 import { btn, ResultLine, useAction } from "./ActionButton";
 
 type Channel = "PUSH" | "EMAIL" | "KAKAO" | "TEAMS";
@@ -29,6 +29,21 @@ export function RobotSiteSelect({ robotId, siteId, sites }: { robotId: string; s
       </select>
       {result && !result.ok ? <ResultLine result={result} /> : null}
     </span>
+  );
+}
+
+/** 배송 설정: 비상정지 버튼 숨김(본사 관리자). */
+export function EmergencyStopToggle({ hidden }: { hidden: boolean }) {
+  const { pending, result, run } = useAction();
+  return (
+    <div className="text-sm">
+      <label className="inline-flex items-center gap-2">
+        <input type="checkbox" checked={hidden} disabled={pending} onChange={(e) => run(() => deliveryHideEmergencyStopAction(e.target.checked))} />
+        비상정지 버튼 숨기기
+      </label>
+      <p className="text-xs text-gray-500 mt-1">켜면 현장에서 비상정지 버튼을 눌러 멈춘 것은 운행 오류 알림을 보내지 않고 로봇 상태도 「이상」 대신 「정지(버튼)」로 조용히 표시합니다. 다른 운행 오류는 그대로 알립니다.</p>
+      {result && !result.ok ? <ResultLine result={result} /> : null}
+    </div>
   );
 }
 

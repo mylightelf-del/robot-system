@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { Alert, RefreshControl, ScrollView, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Image, RefreshControl, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { Link, Stack, useLocalSearchParams } from "expo-router";
-import { api, errorText, type IncidentView } from "../../lib/api";
+import { api, errorText, getAuthToken, serverUrl, type IncidentView } from "../../lib/api";
+import { pickPhoto, uploadIncidentPhoto } from "../../lib/files";
 import { useAuth } from "../../lib/auth";
 import { useFetch } from "../../lib/useFetch";
 import { fmtDateTime } from "../../lib/format";
@@ -21,6 +22,8 @@ export default function IncidentScreen() {
   const [internal, setInternal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [caption, setCaption] = useState("");
+  const [photoInternal, setPhotoInternal] = useState(true);
   if (q.loading && !q.data) return <Loading />;
   if (!q.data) return <ErrorBox text={q.error ?? "불러오지 못했습니다."} onRetry={q.reload} />;
   const i = q.data;
@@ -32,6 +35,23 @@ export default function IncidentScreen() {
       await api("POST", `/incidents/${encodeURIComponent(i.id)}/${path}`, body);
       setMsg(done ?? "처리했습니다.");
       setNote("");
+      await q.reloadSilent();
+    } catch (e) {
+      setMsg(`실패: ${errorText(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addPhoto = async (source: "camera" | "library") => {
+    setMsg(null);
+    try {
+      const uri = await pickPhoto(source);
+      if (!uri) return;
+      setBusy(true);
+      await uploadIncidentPhoto(i.id, uri, caption.trim(), photoInternal);
+      setCaption("");
+      setMsg("사진을 올렸습니다.");
       await q.reloadSilent();
     } catch (e) {
       setMsg(`실패: ${errorText(e)}`);
@@ -100,6 +120,34 @@ export default function IncidentScreen() {
             </View>
             {msg && <Text style={{ color: msg.startsWith("실패") ? C.red : C.navy }}>{msg}</Text>}
             <Text style={[s.sub, { fontSize: 11 }]}>되돌리기·알림 삭제는 웹에서 합니다.</Text>
+          </Card>
+        )}
+
+        {(staff || (i.photos?.length ?? 0) > 0) && (
+          <Card title={`조치 사진 (${i.photos?.length ?? 0})`}>
+            <View style={[s.row, { flexWrap: "wrap" }]}>
+              {(i.photos ?? []).map((p) => (
+                <View key={p.id} style={{ width: 150 }}>
+                  <Image source={{ uri: serverUrl(p.url), headers: { Authorization: `Bearer ${getAuthToken() ?? ""}` } }} style={{ width: 150, height: 112, borderRadius: 6, backgroundColor: C.bg }} resizeMode="cover" />
+                  <Text style={[s.sub, { fontSize: 11 }]} numberOfLines={2}>
+                    {p.caption || "(설명 없음)"} {p.internal ? "· 내부" : ""}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            {staff && (
+              <>
+                <TextInput style={s.input} placeholder="사진 설명(선택)" placeholderTextColor={C.sub} value={caption} onChangeText={setCaption} />
+                <View style={[s.row, { justifyContent: "space-between" }]}>
+                  <Text style={s.sub}>내부 사진(고객 비노출)</Text>
+                  <Switch value={photoInternal} onValueChange={setPhotoInternal} />
+                </View>
+                <View style={s.row}>
+                  <Button title="사진 찍기" small disabled={busy} onPress={() => void addPhoto("camera")} />
+                  <Button title="앨범에서 고르기" small variant="secondary" disabled={busy} onPress={() => void addPhoto("library")} />
+                </View>
+              </>
+            )}
           </Card>
         )}
 

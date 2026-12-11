@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { ActualRun, Command, MaintenanceItem, Robot, RobotStatus } from "@/lib/domain/types";
 import type { SendResult, VendorAdapter } from "@/lib/vendors/adapter";
 import { AppError } from "@/lib/util/errors";
@@ -9,6 +9,16 @@ import { nowIso } from "@/lib/util/time";
 import { type PuduCleanDetail, PuduApi } from "./api";
 import { configFromEnv, PuduApiError, PuduClient } from "./client";
 import { buildExecBodies, mapDetail, mapReportToRun } from "./mapping";
+
+/** 사업장 층들의 현재 지도 중 이 이름의 PUDU 지도(이미지 있는 것). */
+async function puduMapInSite(siteId: string, mapName: string) {
+  const rows = await getDb()
+    .select({ map: schema.mapVersions })
+    .from(schema.floors)
+    .innerJoin(schema.mapVersions, eq(schema.mapVersions.id, schema.floors.currentMapVersionId))
+    .where(and(eq(schema.floors.siteId, siteId), eq(schema.mapVersions.vendor, "PUDU"), eq(schema.mapVersions.vendorMapName, mapName)));
+  return rows[0]?.map;
+}
 
 /**
  * PUDU Cloud API 어댑터(실제 연동). 문서 근거: docs/06-PUDU-API-검토.md
@@ -125,7 +135,12 @@ export class PuduAdapter implements VendorAdapter {
     // 지도 연결: 층의 현재 지도가 제조사 지도(이미지·해상도·원점)이고 로봇이 보고한 지도 이름과 같으면 월드 좌표(m)를 픽셀로 변환해 그린다.
     // 이름이 다르면 mapVersionId 를 "pudu:<이름>" 으로 두어 화면이 '지도 불일치'를 알린다. 층 지도가 샘플(제조사 정보 없음)이면 위치는 그리지 않는다(미터를 px 로 오인하지 않도록).
     const floor = await getFloor(robot.floorId);
-    const map = floor ? await getMapVersion(floor.currentMapVersionId) : undefined;
+    let map = floor ? await getMapVersion(floor.currentMapVersionId) : undefined;
+    // 층을 지도별로 나눈 사업장(사용자 결정 2026-12-09): 로봇이 다른 지도를 쓰면 같은 사업장에서 그 지도가 걸린 층을 찾아 그 위에 그린다
+    if (m.mapName && !(map?.vendor === "PUDU" && map.vendorMapName === m.mapName)) {
+      const other = await puduMapInSite(robot.siteId, m.mapName);
+      if (other) map = other;
+    }
     let pose: RobotStatus["pose"] = null;
     let mapVersionId: string | null = prev?.mapVersionId ?? null;
     if (map?.vendor === "PUDU" && map.vendorMapName) {
